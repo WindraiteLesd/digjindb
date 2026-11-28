@@ -6333,6 +6333,8 @@ class PublicSite:
                     "occupations_text": field("occupations_text"),
                     "nationality": field("nationality").upper()[:2],
                     "bio": field("bio"), "avatar": field("avatar"),
+                    # 用户 m20827: 成员档案是「可增删的多行」, 建的时候就写进去。
+                    "member_rows": self._member_rows(values),
                     "links": [{"href": url, "text": label}
                               for label, url in
                               ([{"href": url, "text": label or url}
@@ -6476,6 +6478,8 @@ class PublicSite:
                 "links": links,
                 # 用户 m20554: 编辑页要能回填成员档案三列, 否则一保存就清空
                 "member_type": detail.get("member_type") or "",
+                # 用户 m20827: 成员档案是行编辑, 多行要原样还回去。
+                "member_rows": detail.get("member_rows") or [],
                 "nature": detail.get("nature") or "",
                 "status": detail.get("status") or "",
             }
@@ -6621,6 +6625,16 @@ class PublicSite:
             _new_circle_logo = self._save_entity_image_file(
                 "circle", name, "logo", values)
             _url_pairs = self._pair_rows(values, "url_key", "url_value")
+            _rows = self._member_rows(values)
+            _legacy_rows = [{
+                "roles": "",
+                "name": "",
+                "type": text_field(values, "member_type").strip(),
+                "nature": text_field(values, "nature").strip(),
+                "status": text_field(values, "status").strip(),
+            }]
+            if not any(_legacy_rows[0].values()):
+                _legacy_rows = []
             if kind == "artist":
                 _prev_artist = store.get_artist(name) or {}
                 _links = ([{"href": url, "text": label or url}
@@ -6644,6 +6658,10 @@ class PublicSite:
                     "member_type": text_field(values, "member_type").strip(),
                     "nature": text_field(values, "nature").strip(),
                     "status": text_field(values, "status").strip(),
+                    # 用户 m20827: 成员档案改成一栏一行的可增删列表; 老的三列
+                    # 仍写上(取第一行), 免得别处还在读它们时突然变空。
+                    # 用户把行全删光时存空列表, 不要留一条全空的行。
+                    "member_rows": (_rows or _legacy_rows),
                     # 用户 m20229: 头像改成上传 —— 没传新图就保留原来的
                     "avatar": _new_avatar or str(
                         _prev_artist.get("avatar")
@@ -7084,6 +7102,34 @@ class PublicSite:
             right = str(rights[index] if index < len(rights) else "").strip()
             if right:
                 out.append((left, right))
+        return out
+
+    @staticmethod
+    def _member_rows(values: Mapping[str, Any]) -> list[dict[str, str]]:
+        """从「成员档案」行编辑里取多行(用户 m20827: 要能增删).
+
+        五列同名输入框重复提交, ``values`` 里各自是列表; 整行全空的不算。
+        零脚本/老表单没有这些字段时返回 ``[]``, 由调用方退回旧的三列标量。
+        """
+        columns = ("member_roles", "member_name", "member_type",
+                   "member_nature", "member_status")
+        lists: list[list[str]] = []
+        for name in columns:
+            raw = values.get(name)
+            if raw is None:
+                lists.append([])
+                continue
+            if not isinstance(raw, (list, tuple)):
+                raw = [raw]
+            lists.append([str(item or "").strip() for item in raw])
+        out: list[dict[str, str]] = []
+        total = max((len(one) for one in lists), default=0)
+        keys = ("roles", "name", "type", "nature", "status")
+        for index in range(total):
+            row = {key: (lists[col][index] if index < len(lists[col]) else "")
+                   for col, key in enumerate(keys)}
+            if any(row.values()):
+                out.append(row)
         return out
 
     def _save_entity_image_file(self, kind: str, name: str,
