@@ -121,6 +121,8 @@ class TestAggregateCard(unittest.TestCase):
 
 
 class TestEditFormMemberFields(unittest.TestCase):
+    """用户 m20827: 成员档案从「三个平铺输入框」改成「一栏一行的行编辑」。"""
+
     def _html(self) -> str:
         return T.edit_profile_page(
             _ctx(), kind="artist", name="MK",
@@ -129,21 +131,28 @@ class TestEditFormMemberFields(unittest.TestCase):
                     "links": "", "bio": "", "aliases": "",
                     "occupations_text": "作曲"})
 
-    def test_member_fields_present(self) -> None:
+    def test_member_row_fields_present(self) -> None:
         html = self._html()
-        for field in ("member_type", "nature", "status"):
+        for field in ("member_roles", "member_name", "member_type",
+                      "member_nature", "member_status"):
             self.assertIn('name="{}"'.format(field), html, field)
+
+    def test_rows_can_be_added_and_removed(self) -> None:
+        html = self._html()
+        self.assertIn('data-pair-add="member"', html)
+        self.assertIn('data-pair-del="member"', html)
+        self.assertIn('data-pair-row="member"', html)
 
     def test_type_and_status_have_datalists(self) -> None:
         html = self._html()
-        self.assertIn('<datalist id="dl-member-member_type">', html)
+        self.assertIn('<datalist id="dl-member-type">', html)
         self.assertIn('<datalist id="dl-member-status">', html)
         self.assertIn('<option value="组合成员">', html)
 
     def test_values_are_written_back(self) -> None:
         html = self._html()
         self.assertIn('name="member_type" value="组合成员"', html)
-        self.assertIn('name="status" value="仍在使用"', html)
+        self.assertIn('name="member_status" value="仍在使用"', html)
 
     def test_no_name_en_ja_inputs(self) -> None:
         html = self._html()
