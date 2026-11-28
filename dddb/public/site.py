@@ -513,6 +513,9 @@ def parse_route(path: str) -> dict[str, str]:
             return {"name": "event_series_edit", "arg": "", "new": True}
         if len(rest) >= 2 and rest[-1].lower() == "edit":
             return {"name": "event_series_edit", "arg": "/".join(rest[:-1])}
+        # 用户 m20554: 系列要能删(删系列不动会次, 只把会次的 series 清空)
+        if len(rest) >= 2 and rest[-1].lower() == "delete":
+            return {"name": "event_series_delete", "arg": "/".join(rest[:-1])}
         if rest:
             return {"name": "event_series_page", "arg": "/".join(rest)}
         return {"name": "events", "arg": ""}
@@ -2917,6 +2920,8 @@ class PublicSite:
         if name == "event_series_edit":
             return self._do_series_save(str(arg or "").strip("/"), values,
                                         state, cookies, headers, body)
+        if name == "event_series_delete":
+            return self._do_series_delete(str(arg or "").strip("/"), state, cookies)
         if name == "new":
             return self._new_entity_with_fallback(
                 str(arg or "").strip().strip("/").lower(),
@@ -6469,6 +6474,10 @@ class PublicSite:
                 "bio": detail.get("bio") or "",
                 "avatar": detail.get("avatar") or "",
                 "links": links,
+                # 用户 m20554: 编辑页要能回填成员档案三列, 否则一保存就清空
+                "member_type": detail.get("member_type") or "",
+                "nature": detail.get("nature") or "",
+                "status": detail.get("status") or "",
             }
         if kind == "circle":
             detail = self.data.circle_detail(name) or {}
@@ -6631,6 +6640,10 @@ class PublicSite:
                     "occupations_text": text_field(values, "occupations_text").strip(),
                     "nationality": text_field(values, "nationality").strip().upper()[:2],
                     "bio": text_field(values, "bio").strip(),
+                    # 用户 m20554: 成员档案的三列
+                    "member_type": text_field(values, "member_type").strip(),
+                    "nature": text_field(values, "nature").strip(),
+                    "status": text_field(values, "status").strip(),
                     # 用户 m20229: 头像改成上传 —— 没传新图就保留原来的
                     "avatar": _new_avatar or str(
                         _prev_artist.get("avatar")
@@ -7018,6 +7031,35 @@ class PublicSite:
             state.session.flash = "展会系列已保存"
         return Response.redirect(
             "/event-series/" + T.quote_segment(target_name), status=303)
+
+    def _do_series_delete(self, name: str, state: auth.AuthState,
+                          cookies: list[str]) -> Response:
+        """POST ``/event-series/<name>/delete``: 删系列(会次保留, series 清空).
+
+        用户 m20554: 系列加错了要能删。``Store.delete_series`` 早就写好了
+        (DELETE 系列 + ``UPDATE events SET series=''``), 之前只是没有入口。
+        """
+        if not self.can_edit(state):
+            return self._html(self.forbidden(state, "只有编辑者可以删除。"),
+                              status=403, cookies=cookies)
+        if self.db_path is None:
+            return self._html(self.forbidden(state, "本站当前不允许写入。"),
+                              status=503, cookies=cookies)
+        target = str(name or "").strip()
+        if not target:
+            return self._html(self.forbidden(state, "系列名不能为空。"),
+                              status=400, cookies=cookies)
+        from dddb.db import Store as _Store
+        store = _Store(self.db_path)
+        try:
+            store.delete_series(target)
+        finally:
+            store.close()
+        if hasattr(self.data, "invalidate"):
+            self.data.invalidate()
+        if state.session is not None:
+            state.session.flash = f"已删除展会系列「{target}」(会次与专辑都还在)"
+        return Response.redirect("/events", status=303)
 
     @staticmethod
     def _pair_rows(values: Mapping[str, Any], key_field: str,
