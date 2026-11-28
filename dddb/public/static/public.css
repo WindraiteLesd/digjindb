@@ -1453,6 +1453,17 @@ body::before {
   border: 1px solid rgba(217,83,79,.5); font-size: 13px;
 }
 .btn-danger:hover { background: rgba(217,83,79,.12); border-color: #d9534f; }
+/* 用户 m20554: 危险操作的二次确认(项目不允许弹窗, 用 <details> 展开)。 */
+.danger-zone { margin-top: 10px; }
+.danger-zone > summary {
+  display: inline-block; cursor: pointer; font-size: 12px;
+  color: var(--text-dim, #8b93a3); list-style: none;
+}
+.danger-zone > summary::-webkit-details-marker { display: none; }
+.danger-zone > summary::before { content: "▸ "; }
+.danger-zone[open] > summary::before { content: "▾ "; }
+.danger-zone > summary:hover { color: #d9534f; }
+.danger-form { margin-top: 8px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 :root[data-theme="light"] .btn-danger { color: #b52b27; border-color: rgba(181,43,39,.45); }
 
 /* ===== 明亮主题: 修正白色叠层/深色底造成的"灰暗" =====
@@ -2244,17 +2255,20 @@ tr.track-item.is-open .track-toggle { transform: rotate(90deg); }
 /* 用户 m20229: 资料编辑页(艺人 / 社团)也走卡片分类 ——
    与专辑编辑页同一套 .edit-card, 只是版面简单些。 */
 .edit-cards.is-profile { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.edit-card-profile-main { grid-column: 1 / -1; }
-.edit-card-image        { grid-column: 1; }
-.edit-card-occupations  { grid-column: 2; }
+/* 用户 m20554: 上面两张卡(基本资料 / 徽标·头像)要**左右并排** ——
+   以前基本资料占满整行、图片掉到第二行左边, 看着是一上一下。 */
+.edit-card-profile-main { grid-column: 1; grid-row: 1; }
+.edit-card-image        { grid-column: 2; grid-row: 1; }
+.edit-card-occupations  { grid-column: 2; grid-row: 2; }
 .edit-card-alias,
 .edit-card-bio,
 .edit-card-staff,
 .edit-card-links        { grid-column: 1 / -1; }
 @media (max-width: 820px) {
   .edit-cards.is-profile { grid-template-columns: minmax(0, 1fr); }
+  .edit-card-profile-main,
   .edit-card-image,
-  .edit-card-occupations  { grid-column: 1 / -1; }
+  .edit-card-occupations  { grid-column: 1 / -1; grid-row: auto; }
 }
 .entity-image-row { display: flex; align-items: center; gap: 14px; margin-bottom: 10px; }
 .entity-edit-thumb {
@@ -2267,6 +2281,27 @@ tr.track-item.is-open .track-toggle { transform: rotate(90deg); }
   font-size: 12px; color: var(--text-dim, #8b93a3); text-align: center;
 }
 .entity-occupations .chip-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; }
+/* 用户 m20554: 艺人页「成员档案」表 —— 职责 | 名义 | 类型 | 性质 |
+   组织归属 | 活动状态。状态三色: 绿=还在活动 / 红=停了 / 灰=其它未知。 */
+.member-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.member-table th, .member-table td {
+  padding: 8px 10px; text-align: left; vertical-align: top;
+  border-bottom: 1px solid var(--border-soft, rgba(255, 255, 255, .06));
+}
+.member-table th { font-size: 12px; font-weight: 500; color: var(--text-dim, #8b93a3); white-space: nowrap; }
+.member-table .member-roles { max-width: 220px; }
+.member-table .member-name { white-space: nowrap; }
+.member-table .member-orgs { line-height: 1.7; }
+.member-region { color: var(--text-dim, #8b93a3); font-size: 12px; }
+.member-status { font-weight: 500; }
+.member-status.is-active { color: #41ba41; }
+.member-status.is-stopped { color: #d9534f; }
+.member-status.is-unknown { color: var(--text-dim, #8b93a3); }
+.org-owner { color: var(--text-dim, #8b93a3); font-size: 11px; margin-left: 2px; }
+.org-text { color: inherit; }
+.alias-link, .org-link { color: var(--accent, #5b9bff); text-decoration: none; }
+.alias-link:hover, .org-link:hover { text-decoration: underline; }
+.circle-follow { display: inline-flex; margin-left: 8px; }
 .edit-card-head {
   display: flex;
   align-items: center;
