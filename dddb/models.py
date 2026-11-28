@@ -174,29 +174,62 @@ class Credit:
 # Circle(社团)
 # --------------------------------------------------------------------------
 
-#: 社团主要活动类型 —— 东方 / 原创 / 两者 / **留空**(未填)。
-#: 存的是**规范化后的英文 key**, 界面负责翻译成中文; 这样以后要加别的阵营
-#: (舰娘 / VOCALOID ...) 只加一个 key, 不用改库里已有的数据。
-CIRCLE_ACTIVITY_TYPES = ("touhou", "original", "both", "")
+#: 社团主要活动类型 —— 可以**多选**(用户 m21009: 去掉「两者都有的」备选,
+#: 改成勾选框)。存的是**规范化后的英文 key 用「、」连起来**(如
+#: ``"original、touhou"``), 界面上逐个翻译成中文; 这样以后要加别的阵营
+#: 只加一个 key, 不用改库里已有的数据。
+#: 认不出来的自由文本(比如「舰娘」)原样保留在同一个字符串里。
+CIRCLE_ACTIVITY_KEYS = ("original", "touhou", "commercial", "other")
 
 CIRCLE_ACTIVITY_LABELS: dict[str, str] = {
-    "touhou": "东方",
-    "original": "原创",
-    "both": "两者",
+    "original": "独立原创同人",
+    "touhou": "东方同人",
+    "commercial": "商业",
+    "other": "其它",
     "": "未填",
 }
 
-#: 用户可能怎么写就怎么认(中文 / 英文 / 日文 / 带空格的大小写都行)
-_CIRCLE_ACTIVITY_ALIASES: dict[str, str] = {
-    "touhou": "touhou", "touhou project": "touhou", "touhouproject": "touhou",
-    "东方": "touhou", "東方": "touhou", "东方project": "touhou", "東方project": "touhou",
-    "东方project arranger": "touhou", "touhou arrange": "touhou", "とうほう": "touhou",
-    "original": "original", "オリジナル": "original",
-    "原创": "original", "原創": "original", "自创": "original",
-    "both": "both", "两者": "both", "兩者": "both", "都有": "both", "混合": "both",
-    "东方+原创": "both", "东方/原创": "both", "touhou/original": "both",
-    "touhou+original": "both", "touhou & original": "both",
-    "none": "", "unknown": "", "未知": "", "未填": "", "-": "", "其他": "",
+#: 用户可能怎么写就怎么认(中文 / 英文 / 日文 / 带空格的大小写都行)。
+#: 一个写法可以展开成**多个** key —— 「两者」以前是一个 key, 现在按
+#: 多选拆成「独立原创同人 + 东方同人」。
+_CIRCLE_ACTIVITY_ALIASES: dict[str, tuple[str, ...]] = {
+    "touhou": ("touhou",), "touhou project": ("touhou",),
+    "touhouproject": ("touhou",), "touhou arrange": ("touhou",),
+    "东方": ("touhou",), "東方": ("touhou",),
+    "东方同人": ("touhou",), "東方同人": ("touhou",),
+    "东方project": ("touhou",), "東方project": ("touhou",),
+    "东方project arranger": ("touhou",), "とうほう": ("touhou",),
+    "original": ("original",), "オリジナル": ("original",),
+    "原创": ("original",), "原創": ("original",), "自创": ("original",),
+    "原创同人": ("original",), "原創同人": ("original",),
+    "独立原创同人": ("original",), "独立原创": ("original",),
+    "commercial": ("commercial",), "商业": ("commercial",),
+    "商業": ("commercial",), "商业同人": ("commercial",),
+    "other": ("other",), "其它": ("other",), "其他": ("other",),
+    "both": ("original", "touhou"), "两者": ("original", "touhou"),
+    "兩者": ("original", "touhou"), "都有": ("original", "touhou"),
+    "混合": ("original", "touhou"), "东方+原创": ("original", "touhou"),
+    "东方/原创": ("original", "touhou"), "touhou/original": ("original", "touhou"),
+    "touhou+original": ("original", "touhou"),
+    "touhou & original": ("original", "touhou"),
+    "none": (), "unknown": (), "未知": (), "未填": (), "-": (),
+}
+
+#: 活动类型多选时用这个分隔符拼成一个字符串存库。
+CIRCLE_ACTIVITY_SEP = "、"
+
+#: 社团的活动状态(用户 m21009): 与艺人的成员档案同一套配色语义 ——
+#: 活动中(绿) / 暂停(红) / 解散(红) / 未知(灰)。留空 = 未知。
+CIRCLE_STATE_CHOICES = ("活动中", "暂停", "解散", "未知")
+
+_CIRCLE_STATE_ALIASES: dict[str, str] = {
+    "活动中": "活动中", "活跃": "活动中", "活跃中": "活动中", "在活动": "活动中",
+    "active": "活动中", "活动": "活动中", "仍在使用": "活动中",
+    "暂停": "暂停", "休止": "暂停", "活动休止": "暂停", "一时休止": "暂停",
+    "paused": "暂停", "停止": "暂停",
+    "解散": "解散", "已解散": "解散", "disbanded": "解散",
+    "退出": "解散", "注销": "解散", "不再使用": "解散", "终止": "解散",
+    "未知": "未知", "unknown": "未知", "": "未知",
 }
 
 #: 人员角色: 主催(owner) / 成员(member)。
@@ -236,22 +269,73 @@ def normalize_staff_role(value: Any) -> str:
 
 
 def normalize_activity_type(value: Any) -> str:
-    """把自由填写的主要活动类型归一到 :data:`CIRCLE_ACTIVITY_TYPES` 里的 key.
+    """把活动类型归一成**多选拼接字符串**(key 之间用 ``,`` 分隔).
 
-    认不出来的写法**原样保留**, 不再抛异常(用户 m19090): 新建社团页以前的
-    提示写的是「同人社团 / 企业 等」, 用户照着填 ``同人社团`` 就撞
-    ``ValueError: 无法识别的活动类型`` —— 结果是整个社团一条都没落库, 用户
-    只看到"未能保存"却不知道错在哪。活动类型只是个展示标签, 存原文比让
-    整次保存失败有用得多; 真正认识的写法仍然归一成 key(显示时走
-    :data:`CIRCLE_ACTIVITY_LABELS`)。
+    用户 m21009: 活动类型改成复选(独立原创同人 / 东方同人 / 商业 / 其它),
+    不再有「两者都有」这个单选项。输入可以是:
+
+      * 单个写法 —— ``"东方"`` → ``"touhou"``;
+      * 多选 —— ``["touhou", "original"]`` / ``"touhou、original"``
+        → ``"original、touhou"``(按 :data:`CIRCLE_ACTIVITY_KEYS` 顺序排,
+        去重);
+      * 老数据 —— ``"both"`` → ``"original、touhou"``(一个写法展开成两个 key)。
+
+    认不出来的写法**原样保留**(用户 m19090): 新建社团页以前的提示写的是
+    「同人社团 / 企业 等」, 用户照着填就撞 ``ValueError`` —— 结果是整个社团
+    一条都没落库, 用户只看到"未能保存"却不知道错在哪。活动类型只是个展示
+    标签, 存原文比让整次保存失败有用得多; 真正认识的写法仍然归一成 key
+    (显示时走 :data:`CIRCLE_ACTIVITY_LABELS`)。
+    """
+    if isinstance(value, (list, tuple, set)):
+        raw = CIRCLE_ACTIVITY_SEP.join(_clean_str(item) for item in value)
+    else:
+        raw = _clean_str(value)
+    if not raw:
+        return ""
+    found: set[str] = set()
+    extra: list[str] = []
+    for part in re.split(r"[,，、;；|/／+＋]+", raw):
+        token = _clean_str(part)
+        if not token:
+            continue
+        key = token.lower().replace("＋", "+")
+        aliases = _CIRCLE_ACTIVITY_ALIASES.get(key)
+        if aliases is None:
+            # 「其它」这种「用户自己要写的」也算一个开关, 但别把它当未知丢掉
+            if token not in extra:
+                extra.append(token)
+            continue
+        found.update(aliases)
+    ordered = [key for key in CIRCLE_ACTIVITY_KEYS if key in found]
+    ordered.extend(extra)
+    return CIRCLE_ACTIVITY_SEP.join(ordered)
+
+
+def activity_keys(value: Any) -> list[str]:
+    """把 ``activity_type`` 拆成有序 key 列表(空值返回 ``[]``)."""
+    text = normalize_activity_type(value)
+    if not text:
+        return []
+    return [part for part in text.split(CIRCLE_ACTIVITY_SEP) if part]
+
+
+def activity_label(value: Any) -> str:
+    """多选活动类型的展示文案: ``"original、touhou"`` → ``"独立原创同人 / 东方同人"``."""
+    labels = [CIRCLE_ACTIVITY_LABELS.get(key, key) for key in activity_keys(value)]
+    return " / ".join(labels)
+
+
+def normalize_circle_state(value: Any) -> str:
+    """把活动状态归一到 :data:`CIRCLE_STATE_CHOICES` 里的一个词.
+
+    认不出来的原样保留、空值按「未知」—— 与活动类型一个思路, 存原文总好过
+    整次保存失败(用户 m19090 的教训)。
     """
     raw = _clean_str(value)
     if not raw:
-        return ""
-    key = raw.lower().replace("＋", "+")
-    if key in _CIRCLE_ACTIVITY_ALIASES:
-        return _CIRCLE_ACTIVITY_ALIASES[key]
-    return raw
+        return "未知"
+    return _CIRCLE_STATE_ALIASES.get(raw.lower().replace("＋", "+"),
+                                     _CIRCLE_STATE_ALIASES.get(raw, raw))
 
 
 #: 宽松日期解析: 2020 / 2020-03 / 2020/03/15 / 2020年3月 / 2020.3.15 都认。
@@ -378,7 +462,11 @@ class Circle:
     #: 外部直链 -> ``logo_url``。两者都为空就是没有 logo。
     logo_url: str = ""
     logo_local: str = ""
-    activity_type: str = ""             # touhou | original | both | ""
+    #: 多选, key 之间用「、」连(如 ``"original、touhou"``); 见
+    #: :func:`normalize_activity_type`。
+    activity_type: str = ""
+    #: 活动状态(用户 m21009): 活动中 / 暂停 / 解散 / 未知。
+    state: str = ""
     founded: str = ""                   # YYYY | YYYY-MM | YYYY-MM-DD
     last_active: str = ""
     description: str = ""
@@ -394,6 +482,7 @@ class Circle:
         self.logo_url = _clean_str(self.logo_url)
         self.logo_local = _clean_str(self.logo_local)
         self.activity_type = normalize_activity_type(self.activity_type)
+        self.state = normalize_circle_state(self.state)
         self.founded = normalize_partial_date(self.founded)
         self.last_active = normalize_partial_date(self.last_active)
         self.description = _clean_str(self.description)
@@ -424,7 +513,11 @@ class Circle:
 
     @property
     def activity_label(self) -> str:
-        return CIRCLE_ACTIVITY_LABELS.get(self.activity_type, self.activity_type)
+        return activity_label(self.activity_type)
+
+    @property
+    def activity_keys(self) -> list[str]:
+        return activity_keys(self.activity_type)
 
     def role_label(self, role: str) -> str:
         """角色的展示名: 已知的翻成中文, 自由填写的原样返回."""
@@ -466,6 +559,7 @@ class Circle:
             "logo_url": self.logo_url,
             "logo_local": self.logo_local,
             "activity_type": self.activity_type,
+            "state": self.state,
             "founded": self.founded,
             "last_active": self.last_active,
             "description": self.description,
@@ -485,6 +579,7 @@ class Circle:
             logo_url=_clean_str(data.get("logo_url")),
             logo_local=_clean_str(data.get("logo_local")),
             activity_type=data.get("activity_type") or "",
+            state=data.get("state") or "",
             founded=data.get("founded") or "",
             last_active=data.get("last_active") or "",
             description=_clean_str(data.get("description")),
