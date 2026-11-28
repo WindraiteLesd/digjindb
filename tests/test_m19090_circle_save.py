@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import re
+import urllib.parse
 import shutil
 import time
 import unittest
@@ -35,7 +36,8 @@ class TestActivityTypeTolerated(unittest.TestCase):
 
     def test_known_aliases_still_normalized(self) -> None:
         for raw, want in (("东方", "touhou"), ("Touhou Project", "touhou"),
-                          ("原创", "original"), ("两者", "both"), ("", "")):
+                          ("原创", "original"),
+                          ("两者", "original、touhou"), ("", "")):
             self.assertEqual(want, models.normalize_activity_type(raw), raw)
 
     def test_unknown_value_is_kept_as_is(self) -> None:
@@ -59,39 +61,48 @@ class TestActivityTypeTolerated(unittest.TestCase):
         self.assertEqual(1, len(store.list_circles()))
 
 
-class TestCircleFormsUseSelect(unittest.TestCase):
-    """两个入口都是「文本框 + datalist 候选」.
+class TestCircleFormsUseCheckboxes(unittest.TestCase):
+    """两个入口的活动类型都是**复选**（用户 m21009）.
 
-    用户 m19886: 活动类型要能自己填写, 光给 东方 / 原创 / 两者 不够用。
-    所以这里既要有 ``<input type="text" list=...>``, 也要有候选列表。
+    以前是「文本框 + datalist」（m19886），但 ``both`` 这种单选项表达不了
+    「同时还是商业社团」；现在四个勾选框 + 「其它」后面跟一个可填写文本框。
     """
 
-    def _options(self, html: str) -> list[str]:
-        match = re.search(r'<datalist id="[^"]*">(.*?)</datalist>', html, re.S)
-        self.assertIsNotNone(match, "活动类型应该带一个 <datalist> 候选表")
-        return re.findall(r'<option value="([^"]*)"', match.group(1))
+    def _choices(self, html: str) -> list[str]:
+        return re.findall(
+            r'<input type="checkbox" name="activity_choice" value="([^"]*)"', html)
 
-    def test_new_page_has_free_text_input(self) -> None:
+    def test_new_page_has_activity_checkboxes(self) -> None:
         html = T.new_entity_page(_ctx(), "circle")
-        self.assertNotIn('<select name="activity_type"', html)
-        self.assertIn('name="activity_type"', html)
-        self.assertIn('list="dl-new-activity_type"', html)
-        self.assertEqual(["touhou", "original", "both"], self._options(html))
+        self.assertNotIn('name="activity_type"', html)
+        self.assertEqual(["original", "touhou", "commercial", "other"],
+                         self._choices(html))
+        self.assertIn('name="activity_other"', html)
+        # 「其它」的填写框
+        self.assertIn('placeholder="请填写"', html)
         # 旧提示会引导用户填错, 必须消失
         self.assertNotIn("同人社团 / 企业", html)
 
-    def test_edit_page_has_free_text_input(self) -> None:
+    def test_edit_page_checks_saved_keys(self) -> None:
         html = T.edit_profile_page(_ctx(), "circle", "某社团",
-                                   values={"name": "某社团", "activity_type": "touhou"})
-        self.assertNotIn('<select name="activity_type"', html)
-        self.assertIn('<input type="text" name="activity_type" value="touhou"', html)
-        self.assertEqual(["touhou", "original", "both"], self._options(html))
+                                   values={"name": "某社团",
+                                           "activity_type": "touhou、commercial"})
+        self.assertIn('value="touhou" checked', html)
+        self.assertIn('value="commercial" checked', html)
+        self.assertNotIn('value="original" checked', html)
 
-    def test_edit_page_keeps_legacy_value(self) -> None:
-        """库里存着旧自由文本时不能被悄悄改成「未填」."""
+    def test_edit_page_shows_other_text(self) -> None:
+        """「其它」里填的自由文本要能回填到那个文本框."""
         html = T.edit_profile_page(_ctx(), "circle", "某社团",
-                                   values={"name": "某社团", "activity_type": "同人社团"})
-        self.assertIn('name="activity_type" value="同人社团"', html)
+                                   values={"name": "某社团",
+                                           "activity_type": "other、舰娘"})
+        self.assertIn('name="activity_other" value="舰娘"', html)
+
+    def test_edit_page_has_state_select(self) -> None:
+        html = T.edit_profile_page(_ctx(), "circle", "某社团",
+                                   values={"name": "某社团", "state": "暂停"})
+        self.assertIn('<select name="state">', html)
+        self.assertIn('<option value="暂停" selected>', html)
 
 
 class _SiteCase(unittest.TestCase):
@@ -120,9 +131,10 @@ class _SiteCase(unittest.TestCase):
         self.site.same_origin = lambda *a, **k: (True, "")
         self.site.sessions.signer.check = lambda b, g: True
 
-    def post(self, path: str, fields: dict[str, str]):
-        body = "&".join(f"{k}={v}" for k, v in
-                        [("csrf_token", "tk"), *fields.items()]).encode()
+    def post(self, path: str, fields: dict[str, object]):
+        # 用户 m21009: 活动类型是复选, 同名多值要能提交(list 交给 doseq)
+        pairs = [("csrf_token", "tk"), *fields.items()]
+        body = urllib.parse.urlencode(pairs, doseq=True).encode()
         return self.site.handle(
             "POST", path, body=body,
             headers={"content-type": "application/x-www-form-urlencoded",
@@ -143,9 +155,9 @@ class TestNewCircleSaves(_SiteCase):
         self.assertIsNotNone(circle, "社团没落库")
         self.assertEqual("同人社团", circle.activity_type)
 
-    def test_select_value_saves_as_key(self) -> None:
+    def test_checkbox_value_saves_as_key(self) -> None:
         resp = self.post("/new/circle", {"name": "TouhouCircle",
-                                         "activity_type": "touhou"})
+                                         "activity_choice": ["touhou", "original"]})
         self.assertEqual(303, resp.status)
         store = Store(self.db_path)
         try:
@@ -153,8 +165,8 @@ class TestNewCircleSaves(_SiteCase):
         finally:
             store.close()
         self.assertIsNotNone(circle)
-        self.assertEqual("touhou", circle.activity_type)
-        self.assertEqual("东方", circle.activity_label)
+        self.assertEqual("original、touhou", circle.activity_type)
+        self.assertEqual("独立原创同人 / 东方同人", circle.activity_label)
 
     def test_circle_without_activity_type_saves(self) -> None:
         resp = self.post("/new/circle", {"name": "BareCircle", "activity_type": ""})
