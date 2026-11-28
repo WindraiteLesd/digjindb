@@ -604,7 +604,7 @@ def layout(
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <title>{esc(title)} · {esc(ctx.site_name)}</title>
-<link rel="stylesheet" href="/static/public.css?v=89">
+<link rel="stylesheet" href="/static/public.css?v=90">
 <!-- ?v=2: 图标换过, 但静态资源被 CF/浏览器缓存 1 天, 加版本号强制刷新 -->
 <link rel="icon" href="/static/favicon.svg?v=2" type="image/svg+xml">
 <!-- 唯一的脚本: 同源外链, 只做渐进增强(CSP 只给 script-src 'self') -->
@@ -1483,6 +1483,10 @@ def album_detail_page(
     if not _circle_links and _circle_name:
         _circle_links = [{"name": _circle_name,
                           "href": album.get("circle_href") or ""}]
+    # 用户 m20554: 一张碟关联两个以上社团时不显示关注按钮 ——
+    # 「关注」只对单个社团有意义, 多社团时按钮该跟哪个社团说不清。
+    if len(_circle_links) > 1:
+        _circle_follow = ""
     circle_line = (
         '<p class="detail-circle"><span class="circle-label">社团</span>'
         + " / ".join(
@@ -2147,9 +2151,20 @@ def event_series_page(
         '<div class="edition-grid">{}</div>'.format("".join(cards))
         if cards else '<p class="section-note">这个系列还没有会次。</p>')
 
+    # 用户 m20554: 系列要能删。用 <details> 做二次确认 —— 项目不允许弹窗，
+    # 所以把「真的要删」放在展开之后，展开前只有一个不起眼的链接。
+    _series_arg = esc(quote_segment(name))
     edit_btn = ('<p class="section-note"><a class="btn-ghost btn-xs"'
-                ' href="/event-series/{}/edit">编辑系列</a></p>'
-                .format(esc(quote_segment(name)))) if can_edit else ""
+                ' href="/event-series/{0}/edit">编辑系列</a></p>'
+                '<details class="danger-zone"><summary>删除这个系列</summary>'
+                '<form method="post" action="/event-series/{0}/delete"'
+                ' class="danger-form">'
+                '<input type="hidden" name="csrf_token" value="{1}">'
+                '<p class="section-note">只删除这一条系列记录，下面的会次与'
+                '专辑都会保留（会次的「所属系列」会被清空）。</p>'
+                '<button type="submit" class="btn-danger btn-xs">确认删除</button>'
+                '</form></details>'
+                .format(_series_arg, esc(ctx.csrf_token))) if can_edit else ""
 
     # 相关链接: 之前**完全没渲染** —— 用户填了也看不到。
     _links = series.get("links") or {}
@@ -2925,6 +2940,19 @@ def edit_profile_page(
             f'<datalist id="dl-activity-type">{opts}</datalist></label>'
         )
 
+    def member_field(key: str, label: str, options: Sequence[str]) -> str:
+        """成员档案里的枚举列(类型/活动状态): 可点候选, 也可自己写."""
+        value = str(values.get(key) or "")
+        opts = "".join('<option value="{}"></option>'.format(esc(one))
+                       for one in options if str(one).strip())
+        list_id = "dl-member-" + key
+        return (
+            '<label class="field auth-field"><span>{}</span>'
+            '<input type="text" name="{}" value="{}" list="{}" autocomplete="off">'
+            '<datalist id="{}">{}</datalist></label>'.format(
+                esc(label), esc(key), esc(value), esc(list_id), esc(list_id), opts)
+        )
+
     def image_card(upload_name: str, label: str) -> str:
         image = safe_url(str(values.get("avatar") if kind == "artist"
                              else values.get("logo_url")) or "")
@@ -2974,8 +3002,8 @@ def edit_profile_page(
             "基本资料",
             '<div class="form-grid">'
             + text_input("name", "艺名")
-            + text_input("name_en", "艺名(英)")
-            + text_input("name_ja", "艺名(日)")
+            # 用户 m20554: 取消「艺名(英)」「艺名(日)」两个条目 ——
+            # 库里老值照旧保留(保存时仍会写回 name_en/name_ja)。
             + text_input("real_name", "本名")
             + text_input("real_name_en", "本名(译)")
             + text_input("gender", "性别")
@@ -2983,6 +3011,16 @@ def edit_profile_page(
             + text_input("nationality", "国籍", "两位国家码")
             + "</div>",
             "edit-card-profile-main",
+        ))
+        # 用户 m20554: 成员档案里那几列(类型/性质/活动状态)在编辑页补上。
+        cards.append(_entity_card(
+            "成员档案",
+            '<div class="form-grid">'
+            + member_field("member_type", "类型", ("个人", "组合成员"))
+            + text_input("nature", "性质", "同人 / 常用 / 独立 / 商业")
+            + member_field("status", "活动状态", MEMBER_STATUS_CHOICES)
+            + "</div>",
+            "edit-card-member",
         ))
         cards.append(image_card("avatar", "头像"))
         derived = [str(item) for item in occupations if str(item).strip()]
@@ -3217,8 +3255,13 @@ def new_entity_page(
         label = {"album": "封面", "artist": "头像", "circle": "LOGO",
                  "event": "会次图"}[kind]
         field_name = "logo" if kind == "event" else "cover"
+        # 用户 m20554: 社团/艺人新建页让「图片」和「基本资料」左右并排,
+        # 与编辑页保持一致 —— 所以这两类给图片卡带上 edit-card-image,
+        # 外层再包一层 .edit-cards.is-profile。
+        _card_class = ("panel edit-card edit-card-image"
+                       if kind in ("artist", "circle") else "panel")
         upload_html = (
-            '<section class="panel"><h2 class="section-title">' + label + "</h2>"
+            '<section class="' + _card_class + '"><h2 class="section-title">' + label + "</h2>"
             '<p class="section-note">图片保存在本站云端。</p>'
             '<label class="field"><span>上传' + label + '(PNG/JPEG/WebP, ≤8MB)</span>'
             '<input type="file" name="' + field_name + '"'
@@ -3339,8 +3382,7 @@ def new_entity_page(
         body_main = (
             '<section class="panel"><h2 class="section-title">艺名</h2><div class="form-grid">'
             + text("name", "艺名", required=True)
-            + text("name_en", "艺名(英)")
-            + text("name_ja", "艺名(日)")
+            # 用户 m20554: 首屏不再有「艺名(英)」「艺名(日)」。
             + "</div></section>"
             '<section class="panel"><h2 class="section-title">本名与别名</h2>'
             '<div class="form-grid">'
@@ -3420,13 +3462,20 @@ def new_entity_page(
             + "</div></section>"
         )
 
+    # 用户 m20554: 社团/艺人的「图片」与「基本资料」左右两栏(同编辑页)。
+    if kind in ("artist", "circle"):
+        _grid = "edit-cards is-profile"
+    else:
+        _grid = ""
+    _open = '<div class="' + _grid + '">' if _grid else ""
+    _close = "</div>" if _grid else ""
     body = (
         f"{_notice_html('', notice)}"
         f'<form class="auth-form new-form" method="post" action="/new/{esc(kind)}"'
         ' enctype="multipart/form-data" data-entity-form="' + esc(kind) + '">'
         + _hidden("csrf_token", ctx.csrf_token)
-        + upload_html
-        + body_main
+        + _open + upload_html
+        + body_main + _close
         + f'<div class="field-actions"><button type="submit">{i18n.translate("btn.create", ctx.lang)}</button>'
         f'<a class="btn-ghost" href="/edit">{i18n.translate("btn.cancel", ctx.lang)}</a></div></form>'
     )
@@ -6678,6 +6727,124 @@ def artists_index_page(
                   subtitle="从专辑与制作人员聚合出的艺人索引")
 
 
+#: 用户 m20554: 成员档案的枚举列(「类型」按用户 m20566 更正:
+#: DJ KIYOSHI VS REIKO 那种要选「组合成员」, 不是「个人」)。
+MEMBER_TYPE_CHOICES = ("个人", "组合成员")
+MEMBER_STATUS_CHOICES = ("活动中", "仍在使用", "休止", "暂停", "退出",
+                         "注销", "不再使用")
+
+#: 用户 m20554: 「活动状态」三种配色。绿=还在活动, 红=停了, 灰=其它/未知。
+_MEMBER_STATUS_STOPPED = ("休止", "暂停", "退出", "注销", "不再使用", "停止",
+                          "解散", "引退", "活动休止")
+_MEMBER_STATUS_ACTIVE = ("活动", "仍在使用", "使用中", "活跃", "在籍", "在活动")
+
+
+def member_status_class(value: str) -> str:
+    """把「活动状态」映射成 CSS 类: is-active / is-stopped / is-unknown."""
+    text = str(value or "").strip()
+    if not text:
+        return "is-unknown"
+    for word in _MEMBER_STATUS_STOPPED:
+        if word in text:
+            return "is-stopped"
+    for word in _MEMBER_STATUS_ACTIVE:
+        if word in text:
+            return "is-active"
+    return "is-unknown"
+
+
+def _member_orgs_html(orgs: Sequence[Mapping[str, Any]]) -> str:
+    """组织 / 归属关系: 对得上社团就链接, 对不上就纯文本; 主催打星."""
+    parts = []
+    for org in orgs or ():
+        if not isinstance(org, Mapping):
+            continue
+        org_name = str(org.get("name") or "").strip()
+        if not org_name:
+            continue
+        label = esc(org_name)
+        if org.get("owner"):
+            label += '<span class="org-owner">*拥有者</span>'
+        href = safe_url(str(org.get("href") or ""))
+        if href:
+            parts.append('<a class="org-link" href="{}">{}</a>'.format(esc(href), label))
+        else:
+            parts.append('<span class="org-text">{}</span>'.format(label))
+    return " / ".join(parts) if parts else '<span class="muted">—</span>'
+
+
+def member_table(artist: Mapping[str, Any]) -> str:
+    """艺人档案表: 职责 | 名义 | 类型 | 性质 | 组织归属 | 活动状态.
+
+    用户 m20554 给的样例就是这一行; 一个艺人一行, 各列能点的都做成链接。
+    """
+    occupations = [str(o) for o in (artist.get("occupations_text")
+                                    or artist.get("occupations") or [])
+                   if str(o).strip()]
+    name = str(artist.get("name") or "")
+    flag = country_flag(artist.get("nationality"))
+    code = str(artist.get("nationality") or "").upper()
+    alias = " / ".join(str(a) for a in (artist.get("aliases") or []) if str(a).strip())
+    subject = esc(name) + (" " + esc(alias) if alias else "")
+    if flag or code:
+        subject += ' <span class="member-region">({})</span>'.format(esc(code or flag))
+    kind = str(artist.get("member_type") or "").strip() or "个人"
+    nature = str(artist.get("nature") or "").strip() or "—"
+    status = str(artist.get("status") or "").strip()
+    status_html = ('<span class="member-status {}">{}</span>'.format(
+        member_status_class(status), esc(status))) if status else (
+        '<span class="member-status is-unknown">未知</span>')
+    return (
+        '<section class="panel"><h2 class="section-title">成员档案</h2>'
+        '<div class="table-scroll"><table class="member-table"><thead><tr>'
+        "<th>职责</th><th>名义</th><th>类型</th><th>性质</th>"
+        "<th>组织 / 归属关系</th><th>活动状态</th></tr></thead><tbody><tr>"
+        '<td class="member-roles">{roles}</td>'
+        '<td class="member-name">{subject}</td>'
+        "<td>{kind}</td><td>{nature}</td>"
+        '<td class="member-orgs">{orgs}</td>'
+        "<td>{status}</td></tr></tbody></table></div></section>"
+    ).format(
+        roles=esc("、".join(occupations)) if occupations else '<span class="muted">—</span>',
+        subject=subject, kind=esc(kind), nature=esc(nature),
+        orgs=_member_orgs_html(artist.get("orgs") or ()),
+        status=status_html,
+    )
+
+
+def _aggregate_card(artist: Mapping[str, Any]) -> str:
+    """职业 + 别名聚合成一张卡(用户 m20554: 「职业和别名聚合一下」)."""
+    occupations = [str(o) for o in (artist.get("occupations_text")
+                                    or artist.get("occupations") or [])
+                   if str(o).strip()]
+    chips = "".join('<span class="person-chip is-static">{}</span>'.format(esc(o))
+                    for o in occupations)
+    alias_links = artist.get("alias_links") or {}
+    alias_parts = []
+    for alias in artist.get("aliases") or ():
+        text = str(alias).strip()
+        if not text:
+            continue
+        href = safe_url(str((alias_links or {}).get(text) or ""))
+        alias_parts.append(
+            '<a class="alias-link" href="{}">{}</a>'.format(esc(href), esc(text))
+            if href else '<span class="alias-text">{}</span>'.format(esc(text)))
+    rows = [
+        ("职业", ('<div class="chip-row">' + chips + "</div>") if chips
+         else '<span class="muted">—</span>'),
+        ("别名", " / ".join(alias_parts) if alias_parts
+         else '<span class="muted">—</span>'),
+        ("类型", esc(str(artist.get("member_type") or "").strip() or "个人")),
+        ("性质", esc(str(artist.get("nature") or "").strip() or "—")),
+        ("组织 / 归属", _member_orgs_html(artist.get("orgs") or ())),
+    ]
+    body = "".join(
+        '<div class="info-row"><dt>{}</dt><dd>{}</dd></div>'.format(esc(k), v)
+        for k, v in rows)
+    return '<section class="panel"><h2 class="section-title">职业与别名</h2>' \
+           '<dl class="info-list">{}</dl></section>'.format(body)
+
+
 def artist_detail_page(
     ctx: SiteContext,
     *,
@@ -6691,16 +6858,12 @@ def artist_detail_page(
     """艺术家详情: 左资料卡 / 右简介·相关社团·参与专辑·人际关系 / 底部评论."""
     name = str(artist.get("name") or "")
     flag = country_flag(artist.get("nationality"))
-    occupations = list(artist.get("occupations_text") or artist.get("occupations") or [])
-    occupations_text = "、".join(str(o) for o in occupations)
+    # 用户 m20554: 职业挪进「职业与别名」聚合卡, 资料卡里不再重复一遍。
     fields: list[tuple[str, str]] = [
         ("本名", str(artist.get("real_name") or "")),
         ("本名(译)", str(artist.get("real_name_en") or "")),
-        ("艺名(英)", str(artist.get("name_en") or "")),
-        ("艺名(日)", str(artist.get("name_ja") or "")),
         ("性别", str(artist.get("gender") or "")),
         ("生日", str(artist.get("birthday") or "")),
-        ("职业", occupations_text),
         ("国籍", flag and f"{flag} {str(artist.get('nationality') or '').upper()}"),
     ]
     card = _profile_card(
@@ -6727,8 +6890,12 @@ def artist_detail_page(
         f'<a class="tag" href="/artist/{esc(quote_segment(r))}">{esc(r)}</a>'
         for r in relations
     ) or f'<p class="section-note">{i18n.translate("common.none", ctx.lang)}</p>')
+    # 用户 m20554: 职业/别名/类型/性质/组织归属/活动状态聚合成两张卡,
+    # 放在简介之前 —— 这几样以前散在资料卡里、职业还跟别名分家。
     right = (
-        f'<section class="panel"><h2 class="section-title">{i18n.translate("section.description", ctx.lang)}</h2>' + bio_html + "</section>"
+        _aggregate_card(artist)
+        + member_table(artist)
+        + f'<section class="panel"><h2 class="section-title">{i18n.translate("section.description", ctx.lang)}</h2>' + bio_html + "</section>"
         f'<section class="panel"><h2 class="section-title">{i18n.translate("section.circles", ctx.lang)}</h2>'
         f'<div class="tagrow tagrow-wrap">{circles_html}</div></section>'
         '<section class="panel"><h2 class="section-title">参与专辑</h2>'
