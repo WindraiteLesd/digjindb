@@ -2666,13 +2666,26 @@
     staff: {
       fields: [["staff_role", "角色", "owner / 主催 / 作曲"],
                ["staff_name", "名字", "成员名"]]
+    },
+    /* 用户 m20827: 艺人的成员档案也要能增删 —— 列序与详情页那张表一致。
+       「组织 / 归属关系」是自动汇总的, 这里没有对应输入框。 */
+    member: {
+      fields: [["member_roles", "职责", "作曲 / 编曲"],
+               ["member_name", "名义", "留空则用艺名"],
+               ["member_type", "类型", "个人 / 组合成员"],
+               ["member_nature", "性质", "同人 / 常用 / 独立"],
+               ["member_status", "活动状态", "活动中 / 休止"]]
     }
   };
 
   /* 链接名输入框要挂上服务端渲染的候选表(<datalist id="dl-url_key">)。
      模板里已有的行是服务端写的, 但「＋ 添加外链」动态建出来的行不带这个
      属性 —— 结果新行既没有候选下拉, 也跟着丢了自动识名的观感(用户 m14663)。 */
-  var DATALIST_FIELDS = { url_key: "dl-url_key" };
+  var DATALIST_FIELDS = {
+    url_key: "dl-url_key",
+    member_type: "dl-member-type",
+    member_status: "dl-member-status"
+  };
 
   /* 新增一条词条: 结构必须与服务端 _credit_row 完全一致
    * (职责输入框 + 人员输入框 + 行内 chips + 隐藏 credit_name),
@@ -2841,7 +2854,7 @@
     var form = document.querySelector(".edit-form");
     if (form) {
       form.addEventListener("submit", function () {
-        ["credit", "url"].forEach(function (kind) {
+        ["credit", "url", "staff", "member"].forEach(function (kind) {
           var rows = Array.prototype.slice.call(
             form.querySelectorAll('.pair-row[data-pair-row="' + kind + '"]'));
           var empties = [];
