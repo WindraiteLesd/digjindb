@@ -699,11 +699,11 @@ def layout(
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <title>{esc(title)} · {esc(ctx.site_name)}</title>
-<link rel="stylesheet" href="/static/public.css?v=92">
+<link rel="stylesheet" href="/static/public.css?v=93">
 <!-- ?v=2: 图标换过, 但静态资源被 CF/浏览器缓存 1 天, 加版本号强制刷新 -->
 <link rel="icon" href="/static/favicon.svg?v=2" type="image/svg+xml">
 <!-- 唯一的脚本: 同源外链, 只做渐进增强(CSP 只给 script-src 'self') -->
-<script src="/static/public.js?v=78" defer></script>
+<script src="/static/public.js?v=79" defer></script>
 <script src="/static/cover-crop.js?v=9" defer></script>
 <script src="/static/infobox.js?v=12" defer></script>
 </head>
@@ -859,14 +859,17 @@ def album_grid(
     )
 
 
-def suggestions_html(suggestions: Mapping[str, Any]) -> str:
-    """搜不到专辑时给出的"你可能是想找这个" —— 标签 / 展会 / 社团的近似命中.
+def suggestions_html(suggestions: Mapping[str, Any],
+                     title: str = "没有匹配的专辑。也许你想找:") -> str:
+    """近似命中: 艺人 / 社团 / 展会 / 标签(用户 m21268 的搜索改进).
 
-    搜索本身只查标题/社团/艺人/曲目/编号, **不查标签**; 但访客很容易直接
-    拿标签或展会名来搜, 所以零结果时在这里兜一把。
+    以前只在「零结果」时兜一把, 而且只有标签 / 展会 / 社团三类; 现在艺人
+    也在里面, 而且**有结果时也会渲染**(``suggestions_title`` 传空串就是
+    顶部那块"其他匹配")。搜索框因此真的能搜到人和团, 不只是专辑。
     """
     rows: list[str] = []
-    for key, label in (("tags", "标签"), ("events", "展会"), ("circles", "社团")):
+    for key, label in (("artists", "艺人"), ("circles", "社团"),
+                       ("events", "展会"), ("tags", "标签")):
         for entry in (suggestions.get(key) or [])[:6]:
             value = str(entry.get("value") or "")
             if not value:
@@ -882,7 +885,7 @@ def suggestions_html(suggestions: Mapping[str, Any]) -> str:
     if not rows:
         return ""
     return (
-        '<div class="suggest"><p class="suggest-title">没有匹配的专辑。也许你想找:</p>'
+        f'<div class="suggest"><p class="suggest-title">{esc(title)}</p>'
         f'<div class="pills">{"".join(rows)}</div></div>'
     )
 
@@ -1214,7 +1217,11 @@ def albums_page(
     heading: str = "浏览专辑",
     subtitle: str = "",
     suggestions: Mapping[str, Any] | None = None,
+    entity_hits: Mapping[str, Any] | None = None,
     user_hits: Sequence[Mapping[str, object]] = (),) -> str:
+    # 用户 m21268: 搜索结果页顶部给一块「其他匹配」(艺人 / 社团 / 展会 / 标签),
+    # 这样敲艺人名或社团名时能直接点进去, 不用先把专辑翻一遍。
+    entity_html = suggestions_html(entity_hits or {}, title="其他匹配")
     body = f"""<div class="layout-split">
   <aside class="sidebar">{filter_html}</aside>
   <section class="content">{album_results(ctx, items=items, pager=pager, filters=filters,
@@ -1239,7 +1246,7 @@ def albums_page(
             f'<div class="user-hit-grid">{cards}</div></section>'
         )
 
-    return layout(ctx, title=heading, body=user_hits_html + body, subtitle=subtitle, active="albums", breadcrumbs=[(heading, "")])
+    return layout(ctx, title=heading, body=entity_html + user_hits_html + body, subtitle=subtitle, active="albums", breadcrumbs=[(heading, "")])
 
 
 def _comment_action_html(ctx: SiteContext, item: Mapping[str, Any], me: str) -> str:
@@ -2978,6 +2985,9 @@ MEMBER_ROW_FIELDS = (
     ("member_name", "名义", "留空则用艺名"),
     ("member_type", "类型", "个人 / 组合成员"),
     ("member_nature", "性质", "同人 / 常用 / 独立"),
+    # 用户 m21268: 「组织 / 归属关系」也要能手填 —— 只是填了不会自动建条目,
+    # 名字能在社团表里对上时才渲染成链接, 其余(公司 / 厂牌)纯文本。
+    ("member_orgs", "组织 / 归属关系", "社团 / 公司，多个用 / 分隔"),
     ("member_status", "活动状态", "活动中 / 休止"),
 )
 
@@ -3003,6 +3013,7 @@ _MEMBER_KEYS = {
     "member_name": "name",
     "member_type": "type",
     "member_nature": "nature",
+    "member_orgs": "orgs",
     "member_status": "status",
 }
 
@@ -3170,55 +3181,48 @@ def edit_profile_page(
             + "</div>",
             "edit-card-profile-main",
         ))
-        # 用户 m20827: 成员档案要能**增删** —— 改成一栏一行的行编辑,
-        # 与社团成员/外链同一套交互(＋ 添加一行 / ✕ 删除这一行)。
-        # 列序与详情页那张表一致; 「组织 / 归属关系」是自动汇总的, 不让人填。
+        # 用户 m20827: 成员档案要能**增删** —— 一栏一行的行编辑, 与社团成员/
+        # 外链同一套交互(＋ 添加一行 / ✕ 删除这一行)。
+        # 用户 m21268: 「组织 / 归属关系」也能手填(填了不会建条目, 只在名字
+        # 对得上已有社团时给链接), 并且把「职业」「别名」「成员档案」合成
+        # **一张**大卡片「职责与名义」—— 这三样本来就是一件事。
         _member_rows = values.get("member_rows")
         if not isinstance(_member_rows, (list, tuple)) or not _member_rows:
             # 老表单只有 member_type / nature / status 三个标量,
             # 列名对不上(member_status / member_nature)时也要接上。
             _legacy = {"member_type": values.get("member_type"),
                        "member_nature": values.get("nature"),
-                       "member_status": values.get("status")}
+                       "member_status": values.get("status"),
+                       "member_orgs": values.get("orgs")}
             _member_rows = [{name: str(values.get(name) or _legacy.get(name) or "")
                              for name, _, _ in MEMBER_ROW_FIELDS}]
-        cards.append(_entity_card(
-            "成员档案",
-            '<p class="field-hint">组织 / 归属关系按社团成员身份与参与专辑'
-            "自动汇总，不用手填。</p>"
-            + member_rows_editor(_member_rows),
-            "edit-card-member",
-        ))
-        cards.append(image_card("avatar", "头像"))
         derived = [str(item) for item in occupations if str(item).strip()]
         chips = "".join(
             '<span class="person-chip is-static">{}</span>'.format(esc(item))
             for item in derived)
-        cards.append(_entity_card(
-            "职业",
-            '<div class="entity-occupations">'
-            '<p class="field-hint">按这个艺人参与专辑里的职责自动汇总'
-            + ("：" if derived else "（暂无专辑职责，可手工填写）")
-            + "</p>"
-            + ('<div class="chip-row">' + chips + "</div>" if chips else "")
-            + text_input("occupations_text", "手工补充", "、分隔")
-            + "</div>",
-            "edit-card-occupations",
-        ))
         alias_opts = "".join(
             '<option value="{}"></option>'.format(esc(one))
             for one in alias_choices if str(one).strip())
         cards.append(_entity_card(
-            "别名",
-            '<label class="field auth-field"><span>别名'
+            "职责与名义",
+            member_rows_editor(_member_rows)
+            + '<div class="entity-occupations">'
+            + '<p class="field-hint">职业按参与专辑里的职责自动汇总'
+            + ("：" if derived else "（暂无专辑职责，可手工补充）")
+            + "</p>"
+            + ('<div class="chip-row">' + chips + "</div>" if chips else "")
+            + text_input("occupations_text", "手工补充", "、分隔")
+            + "</div>"
+            + '<label class="field auth-field"><span>别名'
             '<span class="field-hint">、分隔；与已有艺人同名时会自动链到那位艺人</span>'
             "</span>"
             '<input type="text" name="aliases" value="{}"'
             ' list="dl-artist-names" autocomplete="off">'
             '<datalist id="dl-artist-names">{}</datalist></label>'.format(
                 esc(str(values.get("aliases") or "")), alias_opts),
-            "edit-card-alias",
+            "edit-card-member",
         ))
+        cards.append(image_card("avatar", "头像"))
         cards.append(_entity_card("简介", textarea("bio", "简介"), "edit-card-bio"))
     elif kind == "circle":
         # 用户 m21009: 基本资料卡里「社团名 + 活动」合并在一起
@@ -3538,9 +3542,10 @@ def new_entity_page(
             + text("occupations_text", "职业", hint="回车分隔")
             + "</div></section>"
             # 用户 m20827: 成员档案与编辑页一样是行编辑, 建的时候就能加多行。
-            '<section class="panel"><h2 class="section-title">成员档案</h2>'
-            '<p class="field-hint">组织 / 归属关系按社团成员身份与参与专辑'
-            '自动汇总，不用手填。</p>'
+            # 用户 m21268: 卡名改「职责与名义」, 组织归属允许手填(不会建条目)。
+            '<section class="panel"><h2 class="section-title">职责与名义</h2>'
+            '<p class="field-hint">组织 / 归属关系可以手填；填了不会新建社团，'
+            "只在名字对得上已有社团时才显示成链接。</p>"
             + member_rows_editor(()) + "</section>"
             f'<section class="panel"><h2 class="section-title">{i18n.translate("section.description", ctx.lang)}</h2>'
             + area("bio", "简介") + "</section>"
@@ -6900,9 +6905,64 @@ def member_status_class(value: str) -> str:
     return "is-unknown"
 
 
-def _member_orgs_html(orgs: Sequence[Mapping[str, Any]]) -> str:
-    """组织 / 归属关系: 对得上社团就链接, 对不上就纯文本; 主催打星."""
-    parts = []
+def _org_split(value: Any) -> list[str]:
+    """把「组织 / 归属关系」那格的手填文本拆成一个个名字.
+
+    用户 m21268: 这一列可以手填, 但**不会**因此创建条目 —— 只有名字能在
+    社团表里对上时才渲染成链接, 对不上的(公司 / 厂牌)只显示文字。
+    分隔符放宽: ``/``、``、``、``,``、``;`` 都算。
+    """
+    text = str(value or "").strip()
+    if not text:
+        return []
+    for sep in ("、", ",", "，", ";", "；", "|"):
+        text = text.replace(sep, "/")
+    return [one.strip() for one in text.split("/") if one.strip()]
+
+
+def _org_index(artist: Mapping[str, Any]) -> dict[str, str]:
+    """社团名(小写) → 站内链接. 手填的组织归属靠它判断能不能链.
+
+    用户 m21268: 手填的名字**不会**创建条目, 只有已经存在的社团才给链接。
+    来源是艺人视图里的 ``orgs``(自动汇总, 带 href) 与 ``circles``。
+    """
+    index: dict[str, str] = {}
+    for org in artist.get("orgs") or ():
+        if not isinstance(org, Mapping):
+            continue
+        name = str(org.get("name") or "").strip()
+        href = safe_url(str(org.get("href") or ""))
+        if name and href:
+            index.setdefault(name.lower(), href)
+    for one in artist.get("circles") or ():
+        name = (str(one.get("name") or one.get("value") or "")
+                if isinstance(one, Mapping) else str(one or ""))
+        name = name.strip()
+        if name:
+            index.setdefault(name.lower(), "/circle/" + quote_segment(name))
+    return index
+
+
+def _member_orgs_html(orgs: Any = (),
+                      index: Mapping[str, str] | None = None) -> str:
+    """组织 / 归属关系: 对得上社团就链接, 对不上就纯文本; 主催打星.
+
+    ``orgs`` 两种形状都吃:
+      * 自动汇总出来的 ``[{"name", "href", "owner"}]``;
+      * 成员档案里**手填的字符串**(用户 m21268) —— 用 ``index``
+        (社团名小写 → 站内链接) 判断能不能链。
+    """
+    links = index or {}
+    parts: list[str] = []
+    if isinstance(orgs, str):
+        for org_name in _org_split(orgs):
+            href = safe_url(str(links.get(org_name.lower()) or ""))
+            if href:
+                parts.append('<a class="org-link" href="{}">{}</a>'.format(
+                    esc(href), esc(org_name)))
+            else:
+                parts.append('<span class="org-text">{}</span>'.format(esc(org_name)))
+        return " / ".join(parts) if parts else '<span class="muted">—</span>'
     for org in orgs or ():
         if not isinstance(org, Mapping):
             continue
@@ -6925,7 +6985,9 @@ def member_table(artist: Mapping[str, Any]) -> str:
 
     用户 m20554 给了这个表头, 用户 m20827 又要求「能增删」—— 所以现在是
     一栏一行(``member_rows``), 有几行就渲染几行; 老词条只有一套值, 就一行。
-    「组织 / 归属关系」仍然按社团身份与参与专辑自动汇总, 不跟词条一起存。
+    用户 m21268: 「组织 / 归属关系」也可以手填 —— 手填了的用 ``_org_index``
+    判断能不能链到已有社团, 没填才退回自动汇总(参与专辑 / 成员身份)。
+    返回**只有表格**, 外层卡片由 ``_aggregate_card()`` 拼(三卡已合成一张)。
     """
     default_name = str(artist.get("name") or "")
     flag = country_flag(artist.get("nationality"))
@@ -6947,14 +7009,15 @@ def member_table(artist: Mapping[str, Any]) -> str:
                  "type": artist.get("member_type") or "",
                  "nature": artist.get("nature") or "",
                  "status": artist.get("status") or ""}]
-    orgs_html = _member_orgs_html(artist.get("orgs") or ())
+    org_index = _org_index(artist)
+    fallback_orgs = _member_orgs_html(artist.get("orgs") or (), org_index)
     body = []
     # 老视图(表单/测试直接给的字典)即使一个值都没有也渲染那一行,
     # 保持「默认 个人 / 未知」的观感; 只有 member_rows 形式才允许整表消失。
     if not _legacy_only and not any(
             isinstance(row, Mapping) and any(
                 str(row.get(key) or "").strip()
-                for key in ("roles", "name", "type", "nature", "status"))
+                for key in ("roles", "name", "type", "nature", "orgs", "status"))
             for row in rows):
         return ""
     for row in rows:
@@ -6968,6 +7031,10 @@ def member_table(artist: Mapping[str, Any]) -> str:
             subject += " " + esc(alias)
         if flag or code:
             subject += ' <span class="member-region">({})</span>'.format(esc(code or flag))
+        # 用户 m21268: 手填了就用手的, 没填才退回自动汇总的组织 / 归属。
+        typed_orgs = str(row.get("orgs") or "").strip()
+        orgs_html = (_member_orgs_html(typed_orgs, org_index) if typed_orgs
+                     else fallback_orgs)
         kind = str(row.get("type") or "").strip() or "个人"
         nature = str(row.get("nature") or "").strip() or "—"
         status = str(row.get("status") or "").strip()
@@ -6984,16 +7051,20 @@ def member_table(artist: Mapping[str, Any]) -> str:
                 subject=subject, kind=esc(kind), nature=esc(nature),
                 orgs=orgs_html, status=status_html))
     return (
-        '<section class="panel"><h2 class="section-title">成员档案</h2>'
         '<div class="table-scroll"><table class="member-table"><thead><tr>'
         "<th>职责</th><th>名义</th><th>类型</th><th>性质</th>"
         "<th>组织 / 归属关系</th><th>活动状态</th></tr></thead><tbody>"
-        + "".join(body) + "</tbody></table></div></section>"
+        + "".join(body) + "</tbody></table></div>"
     )
 
 
 def _aggregate_card(artist: Mapping[str, Any]) -> str:
-    """职业 + 别名聚合成一张卡(用户 m20554: 「职业和别名聚合一下」)."""
+    """职业 + 别名 + 职责与名义 合成一张大卡.
+
+    用户 m20554 先要求「职业和别名聚合一下」, 用户 m21268 又要求把
+    「成员档案」并进来 —— 所以这里是**一张**卡: 上面两行汇总, 下面是
+    那六列表格(职责 / 名义 / 类型 / 性质 / 组织归属 / 活动状态)。
+    """
     occupations = [str(o) for o in (artist.get("occupations_text")
                                     or artist.get("occupations") or [])
                    if str(o).strip()]
@@ -7012,17 +7083,16 @@ def _aggregate_card(artist: Mapping[str, Any]) -> str:
     rows = [
         ("职业", ('<div class="chip-row">' + chips + "</div>") if chips
          else '<span class="muted">—</span>'),
+        # 用户 m21268: 别名不是内部数据, 详情页要完整展示(能链的直接点进去)。
         ("别名", " / ".join(alias_parts) if alias_parts
          else '<span class="muted">—</span>'),
-        ("类型", esc(str(artist.get("member_type") or "").strip() or "个人")),
-        ("性质", esc(str(artist.get("nature") or "").strip() or "—")),
-        ("组织 / 归属", _member_orgs_html(artist.get("orgs") or ())),
     ]
     body = "".join(
         '<div class="info-row"><dt>{}</dt><dd>{}</dd></div>'.format(esc(k), v)
         for k, v in rows)
-    return '<section class="panel"><h2 class="section-title">职业与别名</h2>' \
-           '<dl class="info-list">{}</dl></section>'.format(body)
+    table = member_table(artist)
+    return ('<section class="panel"><h2 class="section-title">职责与名义</h2>'
+            '<dl class="info-list">{}</dl>{}</section>').format(body, table)
 
 
 def artist_detail_page(
@@ -7050,8 +7120,9 @@ def artist_detail_page(
         ctx, title=name, kind="artist", image=str(artist.get("avatar") or ""),
         flag=flag, followers=int(followers or 0), following=following,
         next_url="/artist/" + quote_segment(name), fields=fields,
-        aliases=[str(a) for a in artist.get("aliases") or []],
-        alias_links=artist.get("alias_links") or {},
+        # 用户 m21268: 别名挪进「职责与名义」大卡片完整展示(能链的直接点进去),
+        # 资料卡里不再重复一遍。
+        aliases=(), alias_links={},
         links=list(artist.get("links") or []),
         subtitle=f"{artist.get('album_count') or len(artist.get('albums') or [])} 张参与专辑",
     )
@@ -7074,7 +7145,6 @@ def artist_detail_page(
     # 放在简介之前 —— 这几样以前散在资料卡里、职业还跟别名分家。
     right = (
         _aggregate_card(artist)
-        + member_table(artist)
         + f'<section class="panel"><h2 class="section-title">{i18n.translate("section.description", ctx.lang)}</h2>' + bio_html + "</section>"
         f'<section class="panel"><h2 class="section-title">{i18n.translate("section.circles", ctx.lang)}</h2>'
         f'<div class="tagrow tagrow-wrap">{circles_html}</div></section>'
