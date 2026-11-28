@@ -1562,7 +1562,67 @@ class PublicData:
             {"href": str(url.get("href") or ""), "text": str(url.get("text") or "链接")}
             for url in (overlay.get("links") or []) if isinstance(url, Mapping) and url.get("href")
         ]
+        # 用户 m20554: 艺人页要有一张「职责｜名义｜类型｜性质｜组织归属｜活动状态」
+        # 的成员档案表。前两列(职责/名义)是聚合出来的, 后四列是资料里存的;
+        # 「组织/归属」= 这个人是 staff 的社团(owner 打星) ∪ 参与专辑的社团。
+        detail["member_type"] = str(overlay.get("member_type") or "")
+        detail["nature"] = str(overlay.get("nature") or "")
+        detail["status"] = str(overlay.get("status") or "")
+        # ``artists_all()`` 里 circles 是**字符串列表**, 而其它视图可能给
+        # ``{"name", "href"}`` 字典 —— 两种都吃, 否则这里会
+        # ``'str' object has no attribute 'get'`` 把整个艺人页打成 500。
+        detail["orgs"] = self._artist_orgs(
+            detail.get("name") or wanted,
+            [_text(item.get("name") or item.get("value"))
+             if isinstance(item, Mapping) else _text(item)
+             for item in (detail.get("circles") or [])])
         return detail
+
+    def _artist_orgs(self, name: Any, inferred: Sequence[str] = ()) -> list[dict[str, Any]]:
+        """这个艺人「组织 / 归属关系」: 当 staff 的社团 ∪ 参与专辑的社团.
+
+        用户 m20554 要求: 能对上 ``circles`` 表的社团渲染成链接, 对不上
+        (公司 / 厂牌 / 其它活动团体)就纯文本; 如果他是那个社团的主催 /
+        拥有者, 名字前加一个 ``*拥有者`` 标识。
+        """
+        wanted = str(name or "").strip().lower()
+        if not wanted:
+            return []
+        owned: set[str] = set()
+        member_of: set[str] = set()
+        try:
+            for row in self._query(
+                    "SELECT circle, role FROM circle_staff WHERE name = ? COLLATE NOCASE",
+                    (str(name),)):
+                circle = _text(row["circle"])
+                if not circle:
+                    continue
+                member_of.add(circle)
+                if str(row["role"] or "").strip().lower() == "owner":
+                    owned.add(circle)
+        except Exception:            # 只读库/旧库还没有 circle_staff
+            pass
+        for item in inferred:
+            text = str(item or "").strip()
+            if text:
+                member_of.add(text)
+        known: dict[str, str] = {}
+        try:
+            for row in self._query("SELECT name FROM circles"):
+                one = _text(row["name"])
+                if one:
+                    known[one.lower()] = one
+        except Exception:
+            known = {}
+        out: list[dict[str, Any]] = []
+        for circle in sorted(member_of, key=lambda s: s.lower()):
+            real = known.get(circle.lower(), "")
+            out.append({
+                "name": real or circle,
+                "href": "/circle/" + quote(real or circle, safe="") if real else "",
+                "owner": circle in owned or (real and real in owned) or False,
+            })
+        return out
 
     # -- 社团详情 ---------------------------------------------------------
 
