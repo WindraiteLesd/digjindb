@@ -5507,10 +5507,17 @@ class PublicSite:
         url_for = self._list_url_for("/albums", filters, per)
         subtitle = "共 {} 张专辑".format(pager["total"])
         suggestions: dict[str, Any] | None = None
+        entity_hits: dict[str, Any] | None = None
         if filters.get("q"):
             subtitle = f"搜索 “{filters['q']}” · 命中 {pager['total']} 张"
+            # 用户 m21268: 以前只在零结果时才给近似命中, 于是搜「社团名」或
+            # 「艺人名」时只能看到一堆碟, 找不到那个人/那个团。现在有结果也取,
+            # 渲染成页面顶部的「其他匹配」; 零结果时仍交给空状态那段。
+            _hits = self.data.search_suggestions(str(filters["q"]))
             if pager["total"] == 0:
-                suggestions = self.data.search_suggestions(str(filters["q"]))
+                suggestions = _hits
+            else:
+                entity_hits = _hits
         # 搜索时顺带列出**匹配的用户**(点击进个人主页)
         user_hits: list[dict[str, object]] = []
         keyword = str(filters.get("q") or "").strip()
@@ -5539,6 +5546,7 @@ class PublicSite:
             heading="浏览专辑",
             subtitle=subtitle,
             suggestions=suggestions,
+            entity_hits=entity_hits,
         )
 
     def page_album(self, key: str, state: auth.AuthState | None = None) -> tuple[int, str]:
@@ -7136,7 +7144,7 @@ class PublicSite:
         零脚本/老表单没有这些字段时返回 ``[]``, 由调用方退回旧的三列标量。
         """
         columns = ("member_roles", "member_name", "member_type",
-                   "member_nature", "member_status")
+                   "member_nature", "member_orgs", "member_status")
         lists: list[list[str]] = []
         for name in columns:
             raw = values.get(name)
@@ -7148,7 +7156,7 @@ class PublicSite:
             lists.append([str(item or "").strip() for item in raw])
         out: list[dict[str, str]] = []
         total = max((len(one) for one in lists), default=0)
-        keys = ("roles", "name", "type", "nature", "status")
+        keys = ("roles", "name", "type", "nature", "orgs", "status")
         for index in range(total):
             row = {key: (lists[col][index] if index < len(lists[col]) else "")
                    for col, key in enumerate(keys)}
