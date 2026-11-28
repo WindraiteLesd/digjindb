@@ -1587,7 +1587,8 @@ class PublicData:
                 if not isinstance(item, Mapping):
                     continue
                 row = {key: _text(item.get(key))
-                       for key in ("roles", "name", "type", "nature", "status")}
+                       for key in ("roles", "name", "type", "nature",
+                                   "orgs", "status")}
                 if any(row.values()):
                     rows.append(row)
         if not rows:
@@ -1997,12 +1998,12 @@ class PublicData:
         return out
 
     def search_suggestions(self, query: str, *, limit: int = 6) -> dict[str, list[dict[str, Any]]]:
-        """零结果时给出的近似命中(标签 / 展会 / 社团).
+        """近似命中(艺人 / 社团 / 展会 / 标签) —— 用户 m21268 的搜索改进.
 
-        搜索条件只覆盖标题/社团/艺人/曲目/编号, **不含标签**; 但访客习惯直接
-        拿标签名去搜 —— 实测 ``q=東方Project`` 会 0 命中, 而库里明明有
-        15 张打了这个标签。这里在"搜不到"的页面上把这几个入口递过去, 而不是
-        偷偷扩大搜索语义(那会让搜索结果变得难以解释)。
+        搜索框以前基本只出专辑: 敲艺人名能命中他的碟, 敲社团名能命中碟,
+        但**没有一个直接进艺人页 / 社团页的入口**, 敲展会名和标签更是 0 结果。
+        现在这里除了标签 / 展会 / 社团, 还会把艺人列出来; 调用方在
+        「有结果」和「零结果」两种情况下都会渲染它(见 ``albums_page``)。
         """
         text = _text(query)
         if not text:
@@ -2031,6 +2032,18 @@ class PublicData:
                 for row in events
             ]
         lowered = text.lower()
+        # 用户 m21268: 艺人也要能被搜到 —— 直接从 artists_all() 的名字里挑,
+        # 带上参与专辑数当计数, 点进去就是艺人页。
+        artists = [a for a in self.artists_all()
+                   if lowered in str(a.get("name") or "").lower()][:limit]
+        if artists:
+            from .templates import quote_segment
+            out["artists"] = [
+                {"value": str(a.get("name") or ""),
+                 "count": int(a.get("album_count") or 0),
+                 "href": "/artist/" + quote_segment(str(a.get("name") or ""))}
+                for a in artists if str(a.get("name") or "")
+            ]
         circles = [c for c in self.circles_all() if lowered in c["value"].lower()][:limit]
         if circles:
             from .templates import quote_segment
