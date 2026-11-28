@@ -41,6 +41,8 @@ from .templates import (
     sort_role,
 )
 from ..tagrules import is_useless_tag
+from ..models import activity_label as _activity_label
+from ..models import normalize_circle_state as _normalize_circle_state
 from .eventseries import display_name, parse_event_name
 
 logger = logging.getLogger("dddb.public")
@@ -348,6 +350,14 @@ def normalize(value: Any) -> str:
 
 def _text(value: Any) -> str:
     return str(value or "").strip()
+
+
+def _circle_state(value: Any) -> str:
+    """活动状态统一成「活动中 / 暂停 / 解散 / 未知」四选一(用户 m21009)."""
+    try:
+        return _normalize_circle_state(value) or "未知"
+    except Exception:
+        return str(value or "").strip() or "未知"
 
 
 def _disc_names(value: Any) -> dict[str, str]:
@@ -1758,7 +1768,11 @@ class PublicData:
             "logo": str(circle_info.get("logo_url")
                         or circle_info.get("logo_local") or ""),
             "description": str(circle_info.get("description") or ""),
-            "activity_type": str(circle_info.get("activity_type") or ""),
+            # 用户 m21009: 活动类型现在是复选(可能存成 "original、touhou"),
+            # 展示层一律转成中文标签; 活动状态是新增字段。
+            "activity_type_raw": str(circle_info.get("activity_type") or ""),
+            "activity_type": _activity_label(circle_info.get("activity_type")),
+            "state": _circle_state(circle_info.get("state")),
             "founded": str(circle_info.get("founded") or ""),
             "links": [{"href": str(u.get("href") or ""), "text": str(u.get("text") or "链接")}
                       for u in (circle_info.get("urls") or []) if isinstance(u, Mapping)],
