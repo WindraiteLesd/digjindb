@@ -1568,6 +1568,28 @@ class PublicData:
         detail["member_type"] = str(overlay.get("member_type") or "")
         detail["nature"] = str(overlay.get("nature") or "")
         detail["status"] = str(overlay.get("status") or "")
+        # 用户 m20827: 成员档案改成「一栏一行」可增删。存量数据只有上面三列,
+        # 没有 member_rows 时就退回一行, 老词条照样显示。
+        rows: list[dict[str, str]] = []
+        raw_rows = overlay.get("member_rows")
+        if isinstance(raw_rows, (list, tuple)):
+            for item in raw_rows:
+                if not isinstance(item, Mapping):
+                    continue
+                row = {key: _text(item.get(key))
+                       for key in ("roles", "name", "type", "nature", "status")}
+                if any(row.values()):
+                    rows.append(row)
+        if not rows:
+            # 没有任何行数据时才退回旧的三列; 三列也全空就留空列表,
+            # 详情页据此不渲染那张表(用户 m20827: 行可以全删掉)。
+            legacy = {"roles": detail.get("occupations_text") or "",
+                      "name": "",
+                      "type": detail["member_type"],
+                      "nature": detail["nature"],
+                      "status": detail["status"]}
+            rows = [legacy] if any(legacy.values()) else []
+        detail["member_rows"] = rows
         # ``artists_all()`` 里 circles 是**字符串列表**, 而其它视图可能给
         # ``{"name", "href"}`` 字典 —— 两种都吃, 否则这里会
         # ``'str' object has no attribute 'get'`` 把整个艺人页打成 500。
