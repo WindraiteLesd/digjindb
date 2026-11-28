@@ -111,7 +111,8 @@ class TestArtistEditPage(unittest.TestCase):
         html = T.edit_profile_page(_ctx(), "artist", "甲",
                                    values={"name": "甲"},
                                    occupations=["编曲", "作曲"])
-        self.assertIn("按这个艺人参与专辑里的职责自动汇总", html)
+        # 用户 m21268: 文案改成「职业按参与专辑里的职责自动汇总」
+        self.assertIn("职业按参与专辑里的职责自动汇总", html)
         self.assertIn("编曲", html)
         self.assertIn('name="occupations_text"', html)
 
@@ -134,7 +135,8 @@ class TestArtistEditPage(unittest.TestCase):
     def test_cards_layout(self) -> None:
         html = T.edit_profile_page(_ctx(), "artist", "甲", values={"name": "甲"})
         self.assertIn('class="edit-cards is-profile"', html)
-        for title in ("基本资料", "头像", "职业", "别名", "简介", "相关链接"):
+        # 用户 m21268: 「职业」「别名」「成员档案」已合成一张「职责与名义」。
+        for title in ("基本资料", "职责与名义", "头像", "简介", "相关链接"):
             self.assertIn("<h3>{}</h3>".format(title), html)
 
 
