@@ -158,7 +158,8 @@ class TestCircleEditPage(unittest.TestCase):
         html = T.edit_profile_page(_ctx(), "circle", "社团A",
                                    values={"name": "社团A"})
         self.assertIn('class="edit-cards is-profile"', html)
-        for title in ("基本资料", "徽标", "简介", "成员", "相关链接"):
+        # 用户 m21009: 「基本资料」改名「基本信息」(社团名与活动合并在一起)
+        for title in ("基本信息", "徽标", "简介", "成员", "相关链接"):
             self.assertIn("<h3>{}</h3>".format(title), html)
 
 
