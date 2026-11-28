@@ -2257,8 +2257,9 @@ tr.track-item.is-open .track-toggle { transform: rotate(90deg); }
 .edit-cards.is-profile { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 /* 用户 m20554: 上面两张卡(基本资料 / 徽标·头像)要**左右并排** ——
    以前基本资料占满整行、图片掉到第二行左边, 看着是一上一下。 */
-.edit-card-profile-main { grid-column: 1; grid-row: 1; }
-.edit-card-image        { grid-column: 2; grid-row: 1; }
+/* 用户 m21009: 社团/艺人编辑页要**左边图片、右边基本信息**(以前反着)。 */
+.edit-card-image        { grid-column: 1; grid-row: 1; }
+.edit-card-profile-main { grid-column: 2; grid-row: 1; }
 .edit-card-occupations  { grid-column: 2; grid-row: 2; }
 .edit-card-alias,
 .edit-card-bio,
@@ -2269,6 +2270,19 @@ tr.track-item.is-open .track-toggle { transform: rotate(90deg); }
   .edit-card-profile-main,
   .edit-card-image,
   .edit-card-occupations  { grid-column: 1 / -1; grid-row: auto; }
+}
+/* 用户 m21009: 活动类型改成复选(独立原创同人 / 东方同人 / 商业 / 其它),
+   「其它」后面跟一个可填写文本框。 */
+.activity-field .check-row { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.activity-field .check-opt {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 13px; color: var(--text-dim); cursor: pointer;
+}
+.activity-field .check-opt input[type="checkbox"] { accent-color: var(--accent); }
+.activity-field .check-opt input[type="text"] {
+  width: 8em; padding: 3px 7px; font-size: 12px;
+  border: 1px solid var(--line, #2a2f3a); border-radius: 6px;
+  background: var(--bg-soft, transparent); color: inherit;
 }
 .entity-image-row { display: flex; align-items: center; gap: 14px; margin-bottom: 10px; }
 .entity-edit-thumb {
