@@ -106,15 +106,18 @@ class TestMemberTableRender(unittest.TestCase):
 class TestAggregateCard(unittest.TestCase):
     def test_occupations_and_alias_are_on_one_card(self) -> None:
         html = T._aggregate_card(_artist_view())
-        self.assertIn("职业与别名", html)
+        self.assertIn("职责与名义", html)
         self.assertIn("person-chip is-static", html)
         self.assertIn('class="alias-link"', html)
         self.assertEqual(1, html.count("<dt>职业</dt>"))
 
     def test_artist_page_has_both_cards_and_no_name_en_ja(self) -> None:
         html = T.artist_detail_page(_ctx(), artist=_artist_view(), comments=[])
+        # 用户 m21268: 成员档案并进「职责与名义」大卡片, 三样只占一张卡。
         self.assertIn("member-table", html)
-        self.assertIn("职业与别名", html)
+        self.assertIn("职责与名义", html)
+        self.assertEqual(1, html.count("member-table"),
+                         "职责与名义 只应有一处表格(三卡已合并)")
         # 用户 m20554: 艺人取消 (英) / (日) 两个条目
         self.assertNotIn("艺名(英)", html)
         self.assertNotIn("艺名(日)", html)
