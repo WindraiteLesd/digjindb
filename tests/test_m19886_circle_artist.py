@@ -228,11 +228,13 @@ class TestActivityTypeIsFreeText(unittest.TestCase):
         self.assertIn("description", keys)
         self.assertIn("activity_type", keys)
 
-    def test_new_page_datalist(self) -> None:
+    def test_new_page_activity_is_checkbox(self) -> None:
+        """用户 m21009: 活动类型改成复选(不再是文本框 / datalist)."""
         html = T.new_entity_page(_ctx(), "circle")
-        self.assertIn('list="dl-new-activity_type"', html)
-        self.assertIn('<datalist id="dl-new-activity_type">', html)
+        self.assertIn('name="activity_choice"', html)
+        self.assertIn('name="activity_other"', html)
         self.assertNotIn('<select name="activity_type"', html)
+        self.assertNotIn('name="activity_type"', html)
 
 
 class TestEditingActivityKeepsDescription(_Case):
@@ -268,7 +270,9 @@ class TestEditingActivityKeepsDescription(_Case):
         finally:
             store.close()
         self.assertEqual(DESCRIPTION, circle.description)
-        self.assertEqual("同人社团", circle.activity_type)
+        # 用户 m21009: 活动类型是复选(activity_choice), 老表单没带这些字段
+        # 就不该动库里的值 —— 建的时候是 both, 归一成 original、touhou。
+        self.assertEqual("original、touhou", circle.activity_type)
         self.assertEqual([("owner", "BIRD")],
                          [(person.role, person.name) for person in circle.staff])
 
