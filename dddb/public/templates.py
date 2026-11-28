@@ -29,11 +29,106 @@ from typing import Any, Callable, Mapping, Sequence
 #: :data:`dddb.models.CIRCLE_ACTIVITY_LABELS` 一致, 但这里**不 import models**
 #: —— 模板是纯函数模块, 只依赖字符串常量就够了(用户 m19090)。
 CIRCLE_ACTIVITY_CHOICES: tuple[dict[str, str], ...] = (
-    {"value": "", "text": "（未填）"},
-    {"value": "touhou", "text": "东方"},
-    {"value": "original", "text": "原创"},
-    {"value": "both", "text": "两者都有"},
+    {"value": "original", "text": "独立原创同人"},
+    {"value": "touhou", "text": "东方同人"},
+    {"value": "commercial", "text": "商业"},
+    {"value": "other", "text": "其它"},
 )
+
+#: 社团活动状态的候选(用户 m21009: 与艺人成员档案同一套配色语义)。
+CIRCLE_STATE_CHOICES: tuple[str, ...] = ("活动中", "暂停", "解散", "未知")
+
+#: 多选活动类型在库里用这个分隔符拼接 —— 与
+#: :data:`dddb.models.CIRCLE_ACTIVITY_SEP` 保持一致。
+ACTIVITY_SEP = "、"
+
+#: 这些 key 是勾选框, 其余文字就是「其它」后面自己填的内容。
+ACTIVITY_KEYS = tuple(item["value"] for item in CIRCLE_ACTIVITY_CHOICES)
+
+
+def activity_picker(value: Any = "") -> str:
+    """活动类型的复选控件(用户 m21009).
+
+    四个勾选框(**独立原创同人 / 东方同人 / 商业 / 其它**), 「其它」后面跟一个
+    自由文本框。以前是「可自由填写的文本框 + datalist」, 而 ``both`` 这种
+    「两者都有」的单选项表达不了「同时还是商业社团」。
+
+    提交名用 ``activity_choice``(多值) 与 ``activity_other``(文本):
+    ``activity_type`` 是**拼好之后**的单个字符串, 不能直接给复选框用
+    (``text_field`` 只取第一个值, 勾四个只剩一个)。服务端
+    ``PublicSite._activity_from_values()`` 负责拼回「、」分隔串。
+    """
+    keys, extra = split_activity(value)
+    boxes = []
+    for item in CIRCLE_ACTIVITY_CHOICES:
+        key = str(item.get("value") or "")
+        text = str(item.get("text") or key)
+        checked = " checked" if key in keys else ""
+        if key == "other":
+            # 「其它」自带一个文本框, 内容单独提交
+            boxes.append(
+                '<label class="check-opt is-other">'
+                '<input type="checkbox" name="activity_choice" value="{}"{}>'
+                "<span>{}</span>"
+                '<input type="text" name="activity_other" value="{}"'
+                ' placeholder="请填写" autocomplete="off"></label>'.format(
+                    esc(key), checked, esc(text), esc(extra))
+            )
+            continue
+        boxes.append(
+            '<label class="check-opt">'
+            '<input type="checkbox" name="activity_choice" value="{}"{}>'
+            "<span>{}</span></label>".format(esc(key), checked, esc(text))
+        )
+    return (
+        '<div class="field auth-field activity-field"><span>活动类型'
+        '<span class="field-hint">可多选</span></span>'
+        '<div class="check-row">' + "".join(boxes) + "</div></div>"
+    )
+
+
+def state_select(value: Any = "", name: str = "state") -> str:
+    """活动状态下拉(用户 m21009: 活动中 / 暂停 / 解散 / 未知)."""
+    current = str(value or "").strip()
+    if not current:
+        current = "未知"
+    opts = "".join(
+        '<option value="{v}"{sel}>{v}</option>'.format(
+            v=esc(one), sel=" selected" if one == current else "")
+        # 认不出来的自由文本(老数据)也保留成一项, 免得一保存就被改成「未知」
+        for one in (CIRCLE_STATE_CHOICES if current in CIRCLE_STATE_CHOICES
+                    else (current,) + CIRCLE_STATE_CHOICES)
+    )
+    return ('<label class="field auth-field"><span>{}</span>'
+            '<select name="{}">{}</select></label>'.format(
+                esc("活动状态"), esc(name), opts))
+
+
+def split_activity(value: Any) -> tuple[list[str], str]:
+    """把 ``activity_type`` 拆成 ``(勾上的 key, 其它里填的文字)``.
+
+    用户 m21009: 活动类型改成复选 —— 四个 key(独立原创同人 / 东方同人 /
+    商业 / 其它)各自一个勾选框, 「其它」后面还能自己写。存库仍然是**一个
+    用「、」拼起来的字符串**(``normalize_activity_type`` 负责归一), 这里只
+    负责把它还原成界面需要的两部分。
+    """
+    if isinstance(value, (list, tuple, set)):
+        parts = [str(item) for item in value]
+    else:
+        parts = str(value or "").split(ACTIVITY_SEP)
+    keys: list[str] = []
+    extra: list[str] = []
+    for part in parts:
+        token = str(part).strip()
+        if not token:
+            continue
+        lowered = token.lower()
+        if lowered in ACTIVITY_KEYS:
+            if lowered not in keys:
+                keys.append(lowered)
+        elif token not in extra:
+            extra.append(token)
+    return keys, ACTIVITY_SEP.join(extra)
 
 #: 站点名 / 副标题 —— 用户端自己的门面
 SITE_NAME = "DoujinDigDatabase"
@@ -604,7 +699,7 @@ def layout(
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <title>{esc(title)} · {esc(ctx.site_name)}</title>
-<link rel="stylesheet" href="/static/public.css?v=91">
+<link rel="stylesheet" href="/static/public.css?v=92">
 <!-- ?v=2: 图标换过, 但静态资源被 CF/浏览器缓存 1 天, 加版本号强制刷新 -->
 <link rel="icon" href="/static/favicon.svg?v=2" type="image/svg+xml">
 <!-- 唯一的脚本: 同源外链, 只做渐进增强(CSP 只给 script-src 'self') -->
@@ -3003,19 +3098,6 @@ def edit_profile_page(
             "</label>"
         )
 
-    def activity_input() -> str:
-        value = str(values.get("activity_type") or "")
-        opts = "".join(
-            '<option value="{}"></option>'.format(esc(str(item.get("value") or "")))
-            for item in CIRCLE_ACTIVITY_CHOICES if item.get("value"))
-        return (
-            '<label class="field auth-field"><span>活动类型'
-            '<span class="field-hint">可自由填写</span></span>'
-            f'<input type="text" name="activity_type" value="{esc(value)}"'
-            ' list="dl-activity-type" autocomplete="off">'
-            f'<datalist id="dl-activity-type">{opts}</datalist></label>'
-        )
-
     def member_field(key: str, label: str, options: Sequence[str]) -> str:
         """成员档案里的枚举列(类型/活动状态): 可点候选, 也可自己写."""
         value = str(values.get(key) or "")
@@ -3139,11 +3221,14 @@ def edit_profile_page(
         ))
         cards.append(_entity_card("简介", textarea("bio", "简介"), "edit-card-bio"))
     elif kind == "circle":
+        # 用户 m21009: 基本资料卡里「社团名 + 活动」合并在一起
+        # (活动类型改成复选, 活动状态改成下拉), 图片卡挪到**左边**。
         cards.append(_entity_card(
-            "基本资料",
+            "基本信息",
             '<div class="form-grid">'
             + text_input("name", "社团名")
-            + activity_input()
+            + activity_picker(values.get("activity_type"))
+            + state_select(values.get("state"))
             + text_input("founded", "成立时间")
             + text_input("last_active", "最后活动")
             + "</div>",
@@ -3402,35 +3487,6 @@ def new_entity_page(
         return (f'<label class="field auth-field"><span>{esc(label)}</span>'
                 f'<textarea name="{esc(name)}" rows="5">{esc(field(name))}</textarea></label>')
 
-    def pick(name: str, label: str, options: Sequence[Mapping[str, str]],
-             *, hint: str = "") -> str:
-        """带候选的文本框 —— 用户既能点候选, 也能自己写(用户 m19886)。
-
-        用户 m19090 时这里是 ``choose()`` 下拉, 只给 东方/原创/两者 三个选项;
-        用户 m19886 明确要求「活动类型要能够自己填写」, 而后端
-        ``normalize_activity_type`` 早已认自由文本(未知值原样存), 所以
-        改回 ``<input list=...>`` + ``<datalist>``。
-        """
-        current = field(name)
-        hint_html = f'<span class="field-hint">{esc(hint)}</span>' if hint else ""
-        options_html = "".join(
-            '<option value="{v}"{sel}>{t}</option>'.format(
-                v=esc(item.get("value") or ""),
-                sel=" selected" if str(item.get("value") or "") == current else "",
-                t=esc(item.get("text") or ""))
-            for item in options
-        )
-        list_id = "dl-new-" + re.sub(r"[^a-z0-9_-]+", "-", name.lower())
-        return (
-            f'<label class="field auth-field"><span>{esc(label)}{hint_html}</span>'
-            f'<input type="text" name="{esc(name)}" value="{esc(current)}"'
-            f' list="{list_id}" autocomplete="off">'
-            f'<datalist id="{list_id}">'
-            + "".join('<option value="{}"></option>'.format(esc(item.get("value") or ""))
-                      for item in options if item.get("value"))
-            + "</datalist></label>"
-        )
-
     if kind == "album":
         body_main = (
             '<section class="panel"><h2 class="section-title">标题</h2><div class="form-grid">'
@@ -3494,22 +3550,23 @@ def new_entity_page(
             + url_rows_editor("links", ()) + "</section>"
         )
     elif kind == "circle":
+        # 用户 m21009: 与编辑页同版式 —— 社团名 + 活动(类型复选 / 状态下拉 /
+        # 成立 / 最后活动) 一张基本信息卡, 图片卡在左边。
         body_main = (
-            '<section class="panel"><h2 class="section-title">社团名</h2><div class="form-grid">'
+            '<section class="panel edit-card edit-card-profile-main">'
+            '<h2 class="section-title">基本信息</h2><div class="form-grid">'
             + text("name", "社团名", required=True)
-            + pick("activity_type", "活动类型", CIRCLE_ACTIVITY_CHOICES,
-                   hint="可自由填写")
-            + "</div></section>"
-            '<section class="panel"><h2 class="section-title">活动</h2><div class="form-grid">'
+            + activity_picker()
+            + state_select()
             + text("founded", "成立时间", input_type="date")
             + text("last_active", "最后活动", input_type="date")
             + "</div></section>"
-            f'<section class="panel"><h2 class="section-title">{i18n.translate("section.description", ctx.lang)}</h2>'
+            f'<section class="panel edit-card edit-card-bio"><h2 class="section-title">{i18n.translate("section.description", ctx.lang)}</h2>'
             + area("description", "简介") + "</section>"
-            '<section class="panel"><h2 class="section-title">相关链接</h2>'
-            + url_rows_editor("urls", ()) + "</section>"
-            '<section class="panel"><h2 class="section-title">成员</h2>'
+            '<section class="panel edit-card edit-card-staff"><h2 class="section-title">成员</h2>'
             + staff_rows_editor(()) + "</section>"
+            '<section class="panel edit-card edit-card-links"><h2 class="section-title">相关链接</h2>'
+            + url_rows_editor("urls", ()) + "</section>"
         )
     elif kind == "event":
         # 所属系列的候选(下拉), 避免用户手打系列名对不上
@@ -7062,6 +7119,8 @@ def circle_detail_page(
     status_bits = []
     if circle.get("activity_type"):
         status_bits.append(str(circle["activity_type"]))
+    if str(circle.get("state") or "").strip():
+        status_bits.append("状态 " + str(circle["state"]).strip())
     if circle.get("latest_year"):
         status_bits.append(f"最近活动 {circle['latest_year']}")
     status = " · ".join(status_bits)
