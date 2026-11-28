@@ -2299,7 +2299,7 @@ tr.track-item.is-open .track-toggle { transform: rotate(90deg); }
    组织归属 | 活动状态。状态三色: 绿=还在活动 / 红=停了 / 灰=其它未知。 */
 /* 用户 m20827: 成员档案是「一栏一行」的行编辑(5 个输入框 + 删除按钮),
    默认那套 .pair-row 只有三列, 塞不下。 */
-.pair-row.member-row { grid-template-columns: repeat(5, minmax(0, 1fr)) 30px; }
+.pair-row.member-row { grid-template-columns: repeat(6, minmax(0, 1fr)) 30px; }
 .pair-row.member-row .field span { font-size: 11px; opacity: .72; }
 /* 窄屏: 5 列摊不开, 两列一行 + 删除按钮靠右下 */
 @media (max-width: 820px) {
