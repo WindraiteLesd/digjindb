@@ -20,7 +20,7 @@ from . import textutil
 from .tagrules import is_useless_tag
 from .models import (
     Album, Circle, CircleStaff, Credit, MatchResult, Track,
-    normalize_activity_type, normalize_partial_date,
+    normalize_activity_type, normalize_circle_state, normalize_partial_date,
 )
 
 logger = logging.getLogger(__name__)
@@ -110,7 +110,7 @@ _EDITABLE_FIELDS = (
 #: 社团里允许人工改写的字段(``name`` 是主键, 单独处理 —— 改名要连带改专辑里的字符串,
 #: 不属于"编辑社团"的范畴, 这里直接拒绝)。
 _CIRCLE_EDITABLE_FIELDS = (
-    "logo_url", "logo_local", "activity_type", "founded", "last_active",
+    "logo_url", "logo_local", "activity_type", "state", "founded", "last_active",
     "description", "urls", "staff",
 )
 
@@ -554,6 +554,7 @@ CREATE TABLE IF NOT EXISTS circles (
     logo_url      TEXT NOT NULL DEFAULT '',
     logo_local    TEXT NOT NULL DEFAULT '',
     activity_type TEXT NOT NULL DEFAULT '',
+    state         TEXT NOT NULL DEFAULT '',
     founded       TEXT NOT NULL DEFAULT '',
     last_active   TEXT NOT NULL DEFAULT '',
     description   TEXT NOT NULL DEFAULT '',
@@ -941,6 +942,32 @@ class Store:
             self._migrate_events_media()
             self._migrate_events_series_fk()
             self._migrate_rejections()
+            self._migrate_circles_state()
+
+    def _migrate_circles_state(self) -> None:
+        """给老库的 ``circles`` 表补 ``state`` 列(用户 m21009).
+
+        ``CREATE TABLE IF NOT EXISTS`` 对已存在的表不会加列, 老库直接升级后
+        读写 ``state`` 会 "no such column"。按 PRAGMA 检查后 ALTER, 幂等。
+        """
+        try:
+            tables = {str(r["name"]) for r in self.query(
+                "SELECT name FROM sqlite_master WHERE type = 'table'")}
+        except Exception:                     # noqa: BLE001
+            return
+        if "circles" not in tables:
+            return
+        try:
+            have = {str(r["name"]) for r in self.query("PRAGMA table_info(circles)")}
+        except Exception:                     # noqa: BLE001
+            return
+        if "state" in have:
+            return
+        try:
+            self.execute(
+                "ALTER TABLE circles ADD COLUMN state TEXT NOT NULL DEFAULT ''")
+        except Exception:                     # noqa: BLE001
+            pass
 
     def _migrate_events_media(self) -> None:
         """给老库的 ``events`` 表补上 logo/links 列.
@@ -1463,6 +1490,7 @@ class Store:
                 "logo_url": row["logo_url"],
                 "logo_local": row["logo_local"],
                 "activity_type": row["activity_type"],
+                "state": row["state"] if "state" in row.keys() else "",
                 "founded": row["founded"],
                 "last_active": row["last_active"],
                 "description": row["description"],
@@ -1529,22 +1557,23 @@ class Store:
         payload = circle.to_json()
         urls_json = json.dumps(circle.urls, ensure_ascii=False, sort_keys=True)
         values = (
-            circle.logo_url, circle.logo_local, circle.activity_type, circle.founded,
-            circle.last_active, circle.description, urls_json, payload,
+            circle.logo_url, circle.logo_local, circle.activity_type, circle.state,
+            circle.founded, circle.last_active, circle.description, urls_json, payload,
             circle.created_at, circle.updated_at,
         )
         if row is None:
             self.execute(
-                "INSERT INTO circles(name, logo_url, logo_local, activity_type, founded,"
-                " last_active, description, urls_json, payload, created_at, updated_at)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO circles(name, logo_url, logo_local, activity_type, state,"
+                " founded, last_active, description, urls_json, payload, created_at,"
+                " updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                 (circle.name, *values),
             )
         else:
             self.execute(
                 "UPDATE circles SET logo_url = ?, logo_local = ?, activity_type = ?,"
-                " founded = ?, last_active = ?, description = ?, urls_json = ?,"
-                " payload = ?, created_at = ?, updated_at = ? WHERE name = ?",
+                " state = ?, founded = ?, last_active = ?, description = ?,"
+                " urls_json = ?, payload = ?, created_at = ?, updated_at = ?"
+                " WHERE name = ?",
                 (*values, circle.name),
             )
         # 人员整组重写: 删人 / 改角色 / 调顺序都靠这一步
@@ -1693,6 +1722,8 @@ class Store:
                     setattr(circle, field, as_text(patch[field]))
             if "activity_type" in patch:
                 circle.activity_type = normalize_activity_type(patch["activity_type"])
+            if "state" in patch:
+                circle.state = normalize_circle_state(patch["state"])
             if "founded" in patch:
                 circle.founded = normalize_partial_date(patch["founded"])
             if "last_active" in patch:
