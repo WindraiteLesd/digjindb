@@ -604,11 +604,11 @@ def layout(
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <title>{esc(title)} · {esc(ctx.site_name)}</title>
-<link rel="stylesheet" href="/static/public.css?v=90">
+<link rel="stylesheet" href="/static/public.css?v=91">
 <!-- ?v=2: 图标换过, 但静态资源被 CF/浏览器缓存 1 天, 加版本号强制刷新 -->
 <link rel="icon" href="/static/favicon.svg?v=2" type="image/svg+xml">
 <!-- 唯一的脚本: 同源外链, 只做渐进增强(CSP 只给 script-src 'self') -->
-<script src="/static/public.js?v=77" defer></script>
+<script src="/static/public.js?v=78" defer></script>
 <script src="/static/cover-crop.js?v=9" defer></script>
 <script src="/static/infobox.js?v=12" defer></script>
 </head>
@@ -2875,6 +2875,82 @@ def _pair_staff_rows(rows: Sequence[Mapping[str, Any]]) -> str:
         for row in rows)
 
 
+#: 用户 m20827: 成员档案要能「增删」——一栏一行, 与社团成员行同一套交互。
+#: 每行的字段顺序就是详情页那张表的列序(除「组织 / 归属关系」是自动汇总的,
+#: 不让人手填, 免得跟社团词条两处数据打架)。
+MEMBER_ROW_FIELDS = (
+    ("member_roles", "职责", "作曲 / 编曲"),
+    ("member_name", "名义", "留空则用艺名"),
+    ("member_type", "类型", "个人 / 组合成员"),
+    ("member_nature", "性质", "同人 / 常用 / 独立"),
+    ("member_status", "活动状态", "活动中 / 休止"),
+)
+
+
+def _member_datalists() -> str:
+    """类型 / 活动状态的候选表: 全页只出一份, 行里的输入框挂 list 引用。"""
+    return (
+        '<datalist id="dl-member-type">'
+        + "".join('<option value="{}"></option>'.format(esc(one))
+                  for one in MEMBER_TYPE_CHOICES if str(one).strip())
+        + "</datalist>"
+        '<datalist id="dl-member-status">'
+        + "".join('<option value="{}"></option>'.format(esc(one))
+                  for one in MEMBER_STATUS_CHOICES if str(one).strip())
+        + "</datalist>"
+    )
+
+
+_MEMBER_LIST = {"member_type": "dl-member-type", "member_status": "dl-member-status"}
+#: 表单字段名 → 存库时用的键(``member_rows`` 里叫 roles/name/type/nature/status)
+_MEMBER_KEYS = {
+    "member_roles": "roles",
+    "member_name": "name",
+    "member_type": "type",
+    "member_nature": "nature",
+    "member_status": "status",
+}
+
+
+def _pair_member_rows(rows: Sequence[Mapping[str, Any]]) -> str:
+    """成员档案行(职责 / 名义 / 类型 / 性质 / 活动状态)。"""
+    out = []
+    for row in rows:
+        cells = []
+        for name, label, placeholder in MEMBER_ROW_FIELDS:
+            list_attr = ""
+            list_id = _MEMBER_LIST.get(name)
+            if list_id:
+                list_attr = ' list="{}" autocomplete="off"'.format(list_id)
+            # 回填的键可能是表单字段名(member_roles)也可能是存库键(roles)
+            value = row.get(name)
+            if value is None or value == "":
+                value = row.get(_MEMBER_KEYS.get(name, name))
+            cells.append(
+                '<label class="field auth-field"><span>{}</span>'
+                '<input type="text" name="{}" value="{}" placeholder="{}"{}>'
+                "</label>".format(esc(label), esc(name),
+                                  esc(str(value or "")),
+                                  esc(placeholder), list_attr))
+        cells.append(
+            '<button type="button" class="pair-del" data-pair-del="member"'
+            ' title="删除这一行" aria-label="删除这一行">✕</button>')
+        out.append('<div class="pair-row member-row" data-pair-row="member">'
+                   + "".join(cells) + "</div>")
+    return "".join(out)
+
+
+def member_rows_editor(rows: Sequence[Mapping[str, Any]] = ()) -> str:
+    """成员档案的行编辑器(新建页用; 编辑页直接内联同一段)."""
+    prepared = list(rows) or [{name: "" for name, _, _ in MEMBER_ROW_FIELDS}]
+    return (
+        _member_datalists()
+        + '<div class="rows">' + _pair_member_rows(prepared) + "</div>"
+        + '<div class="pair-add"><button type="button" class="btn-ghost btn-xs"'
+        ' data-pair-add="member">＋ 添加一行</button></div>'
+    )
+
+
 def edit_profile_page(
     ctx: SiteContext,
     kind: str,
@@ -3012,14 +3088,23 @@ def edit_profile_page(
             + "</div>",
             "edit-card-profile-main",
         ))
-        # 用户 m20554: 成员档案里那几列(类型/性质/活动状态)在编辑页补上。
+        # 用户 m20827: 成员档案要能**增删** —— 改成一栏一行的行编辑,
+        # 与社团成员/外链同一套交互(＋ 添加一行 / ✕ 删除这一行)。
+        # 列序与详情页那张表一致; 「组织 / 归属关系」是自动汇总的, 不让人填。
+        _member_rows = values.get("member_rows")
+        if not isinstance(_member_rows, (list, tuple)) or not _member_rows:
+            # 老表单只有 member_type / nature / status 三个标量,
+            # 列名对不上(member_status / member_nature)时也要接上。
+            _legacy = {"member_type": values.get("member_type"),
+                       "member_nature": values.get("nature"),
+                       "member_status": values.get("status")}
+            _member_rows = [{name: str(values.get(name) or _legacy.get(name) or "")
+                             for name, _, _ in MEMBER_ROW_FIELDS}]
         cards.append(_entity_card(
             "成员档案",
-            '<div class="form-grid">'
-            + member_field("member_type", "类型", ("个人", "组合成员"))
-            + text_input("nature", "性质", "同人 / 常用 / 独立 / 商业")
-            + member_field("status", "活动状态", MEMBER_STATUS_CHOICES)
-            + "</div>",
+            '<p class="field-hint">组织 / 归属关系按社团成员身份与参与专辑'
+            "自动汇总，不用手填。</p>"
+            + member_rows_editor(_member_rows),
             "edit-card-member",
         ))
         cards.append(image_card("avatar", "头像"))
@@ -3396,6 +3481,11 @@ def new_entity_page(
             + text("nationality", "国籍", hint="两位代码, 如 JP/CN")
             + text("occupations_text", "职业", hint="回车分隔")
             + "</div></section>"
+            # 用户 m20827: 成员档案与编辑页一样是行编辑, 建的时候就能加多行。
+            '<section class="panel"><h2 class="section-title">成员档案</h2>'
+            '<p class="field-hint">组织 / 归属关系按社团成员身份与参与专辑'
+            '自动汇总，不用手填。</p>'
+            + member_rows_editor(()) + "</section>"
             f'<section class="panel"><h2 class="section-title">{i18n.translate("section.description", ctx.lang)}</h2>'
             + area("bio", "简介") + "</section>"
             # 用户 m20229: 相关链接与编辑页一样走行编辑(填网址自动识别链接名);
@@ -6776,39 +6866,72 @@ def _member_orgs_html(orgs: Sequence[Mapping[str, Any]]) -> str:
 def member_table(artist: Mapping[str, Any]) -> str:
     """艺人档案表: 职责 | 名义 | 类型 | 性质 | 组织归属 | 活动状态.
 
-    用户 m20554 给的样例就是这一行; 一个艺人一行, 各列能点的都做成链接。
+    用户 m20554 给了这个表头, 用户 m20827 又要求「能增删」—— 所以现在是
+    一栏一行(``member_rows``), 有几行就渲染几行; 老词条只有一套值, 就一行。
+    「组织 / 归属关系」仍然按社团身份与参与专辑自动汇总, 不跟词条一起存。
     """
-    occupations = [str(o) for o in (artist.get("occupations_text")
-                                    or artist.get("occupations") or [])
-                   if str(o).strip()]
-    name = str(artist.get("name") or "")
+    default_name = str(artist.get("name") or "")
     flag = country_flag(artist.get("nationality"))
     code = str(artist.get("nationality") or "").upper()
     alias = " / ".join(str(a) for a in (artist.get("aliases") or []) if str(a).strip())
-    subject = esc(name) + (" " + esc(alias) if alias else "")
-    if flag or code:
-        subject += ' <span class="member-region">({})</span>'.format(esc(code or flag))
-    kind = str(artist.get("member_type") or "").strip() or "个人"
-    nature = str(artist.get("nature") or "").strip() or "—"
-    status = str(artist.get("status") or "").strip()
-    status_html = ('<span class="member-status {}">{}</span>'.format(
-        member_status_class(status), esc(status))) if status else (
-        '<span class="member-status is-unknown">未知</span>')
+    rows = artist.get("member_rows")
+    _legacy_only = not isinstance(rows, (list, tuple))
+    if isinstance(rows, (list, tuple)):
+        # 用户 m20827: 用户把行全删光了 —— 不渲染这张表, 只剩一个全空的行更难看。
+        if not rows:
+            return ""
+    else:
+        # 存量视图(没有 member_rows): 退回「职业 + 三列标量」组成的一行。
+        occupations = artist.get("occupations_text") or artist.get("occupations") or ""
+        if isinstance(occupations, (list, tuple)):
+            occupations = "、".join(str(one) for one in occupations if str(one).strip())
+        rows = [{"roles": str(occupations or ""),
+                 "name": "",
+                 "type": artist.get("member_type") or "",
+                 "nature": artist.get("nature") or "",
+                 "status": artist.get("status") or ""}]
+    orgs_html = _member_orgs_html(artist.get("orgs") or ())
+    body = []
+    # 老视图(表单/测试直接给的字典)即使一个值都没有也渲染那一行,
+    # 保持「默认 个人 / 未知」的观感; 只有 member_rows 形式才允许整表消失。
+    if not _legacy_only and not any(
+            isinstance(row, Mapping) and any(
+                str(row.get(key) or "").strip()
+                for key in ("roles", "name", "type", "nature", "status"))
+            for row in rows):
+        return ""
+    for row in rows:
+        if not isinstance(row, Mapping):
+            continue
+        roles = [one.strip() for one in
+                 str(row.get("roles") or "").replace("、", "/").replace("/", "|").split("|")
+                 if one.strip()]
+        subject = esc(str(row.get("name") or "").strip() or default_name)
+        if alias:
+            subject += " " + esc(alias)
+        if flag or code:
+            subject += ' <span class="member-region">({})</span>'.format(esc(code or flag))
+        kind = str(row.get("type") or "").strip() or "个人"
+        nature = str(row.get("nature") or "").strip() or "—"
+        status = str(row.get("status") or "").strip()
+        status_html = ('<span class="member-status {}">{}</span>'.format(
+            member_status_class(status), esc(status))) if status else (
+            '<span class="member-status is-unknown">未知</span>')
+        body.append(
+            '<tr><td class="member-roles">{roles}</td>'
+            '<td class="member-name">{subject}</td>'
+            "<td>{kind}</td><td>{nature}</td>"
+            '<td class="member-orgs">{orgs}</td>'
+            "<td>{status}</td></tr>".format(
+                roles=esc("、".join(roles)) if roles else '<span class="muted">—</span>',
+                subject=subject, kind=esc(kind), nature=esc(nature),
+                orgs=orgs_html, status=status_html))
     return (
         '<section class="panel"><h2 class="section-title">成员档案</h2>'
         '<div class="table-scroll"><table class="member-table"><thead><tr>'
         "<th>职责</th><th>名义</th><th>类型</th><th>性质</th>"
-        "<th>组织 / 归属关系</th><th>活动状态</th></tr></thead><tbody><tr>"
-        '<td class="member-roles">{roles}</td>'
-        '<td class="member-name">{subject}</td>'
-        "<td>{kind}</td><td>{nature}</td>"
-        '<td class="member-orgs">{orgs}</td>'
-        "<td>{status}</td></tr></tbody></table></div></section>"
-    ).format(
-        roles=esc("、".join(occupations)) if occupations else '<span class="muted">—</span>',
-        subject=subject, kind=esc(kind), nature=esc(nature),
-        orgs=_member_orgs_html(artist.get("orgs") or ()),
-        status=status_html,
+        "<th>组织 / 归属关系</th><th>活动状态</th></tr></thead><tbody>"
+        + "".join(body) + "</tbody></table></div></section>"
     )
 
 
