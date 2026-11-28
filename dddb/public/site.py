@@ -5601,7 +5601,12 @@ class PublicSite:
                     image = str(record.get("logo_url") or "")
                     description = str(record.get("description") or "")
                     if record.get("activity_type"):
-                        meta.append(("类型", str(record["activity_type"])))
+                        # 用户 m21009: 活动类型是复选, 存的是 "original、touhou"
+                        # 这种 key 串, 这里要转成中文标签再显示。
+                        from dddb.models import activity_label as _act_label
+                        meta.append(("类型", _act_label(record["activity_type"])))
+                    if record.get("state"):
+                        meta.append(("状态", str(record["state"])))
                     if record.get("founded"):
                         meta.append(("成立", str(record["founded"])))
             except (ValueError, KeyError, TypeError, IndexError):
@@ -6295,8 +6300,14 @@ class PublicSite:
                 if not name:
                     return self._html(self.forbidden(state, "社团名不能为空。"),
                                       status=400, cookies=cookies)
-                staff = []
-                _staff_pairs = self._pair_rows(values, "staff_role", "staff_name")
+                # 用户 m20229: 成员是行编辑(staff_role/staff_name), 老表单才是
+                # 每行「角色: 名字」的 textarea。
+                # 注意: 这里以前写成 ``for line in ([] if _staff_pairs else ...)``
+                # —— 行编辑有值时反而迭代空列表, 成员一个都没存进去。
+                staff = [{"role": role, "name": who}
+                         for role, who in
+                         self._pair_rows(values, "staff_role", "staff_name")]
+                _staff_pairs = staff
                 for line in ([] if _staff_pairs else field("staff").splitlines()):
                     line = line.strip()
                     if not line:
@@ -6305,9 +6316,15 @@ class PublicSite:
                                     else line.partition("："))
                     if who.strip():
                         staff.append({"role": role.strip(), "name": who.strip()})
+                # 用户 m21009: 活动类型改成复选(activity_choice + activity_other),
+                # 活动状态是新的 ``state`` 字段。
+                _new_activity = self._activity_from_values(values)
+                _new_state = text_field(values, "state").strip()
                 store.upsert_circle(Circle.from_dict({
                     "name": name,
-                    "activity_type": field("activity_type"),
+                    "activity_type": (_new_activity if _new_activity is not None
+                                      else field("activity_type")),
+                    "state": _new_state,
                     "founded": field("founded"),
                     "last_active": field("last_active"),
                     "description": field("description"),
@@ -6510,6 +6527,7 @@ class PublicSite:
             return {
                 "name": detail.get("name") or name,
                 "activity_type": detail.get("activity_type") or "",
+                "state": detail.get("state") or "",
                 "founded": detail.get("founded") or "",
                 "last_active": last_active,
                 "description": detail.get("description") or "",
@@ -6677,10 +6695,16 @@ class PublicSite:
                 # 用户只是改了下活动类型, 简介就没了。改成**局部更新**:
                 # 只把表单真带了的字段写回去, 其余保持库里原值。
                 patch: dict[str, Any] = {
-                    "activity_type": text_field(values, "activity_type").strip(),
                     "founded": text_field(values, "founded").strip(),
                     "last_active": text_field(values, "last_active").strip(),
                 }
+                # 用户 m21009: 活动类型是复选(activity_choice), 零脚本/老表单
+                # 没有这些字段时返回 None —— 那就别动库里的值。
+                _activity = self._activity_from_values(values)
+                if _activity is not None:
+                    patch["activity_type"] = _activity
+                if "state" in values:
+                    patch["state"] = text_field(values, "state").strip() or "未知"
                 if "description" in values:
                     patch["description"] = text_field(values, "description").strip()
                 # 用户 m20229: 徽标改为上传; 没传新图就保留库里原值。
@@ -7131,6 +7155,36 @@ class PublicSite:
             if any(row.values()):
                 out.append(row)
         return out
+
+    @staticmethod
+    def _activity_from_values(values: Mapping[str, Any]) -> Optional[str]:
+        """把复选的活动类型拼回「、」分隔串(用户 m21009).
+
+        勾选框同名多值提交 → ``values["activity_choice"]`` 是列表;
+        「其它」后面的文本框叫 ``activity_other``。
+
+        返回 ``None`` 表示**表单没带这些字段**(零脚本的老表单 / 别的调用方),
+        调用方应保持库里原值不动 —— 否则一保存就把活动类型清空。
+        """
+        if "activity_choice" not in values and "activity_other" not in values:
+            return None
+        raw = values.get("activity_choice")
+        if raw is None:
+            choices: list[str] = []
+        elif isinstance(raw, (list, tuple)):
+            choices = [str(item or "").strip() for item in raw]
+        else:
+            choices = [str(raw or "").strip()]
+        extra = text_field(values, "activity_other").strip()
+        from dddb.models import normalize_activity_type
+
+        parts = [item for item in choices if item]
+        if extra and extra not in parts:
+            # 「其它」后面填的内容也要存进去(它就是活动类型的自由文本)
+            if "other" not in [p.lower() for p in parts]:
+                parts.append("other")
+            parts.append(extra)
+        return normalize_activity_type(parts)
 
     def _save_entity_image_file(self, kind: str, name: str,
                                 field: str,
