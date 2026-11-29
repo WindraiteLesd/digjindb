@@ -1601,6 +1601,18 @@ class PublicData:
                       "status": detail["status"]}
             rows = [legacy] if any(legacy.values()) else []
         detail["member_rows"] = rows
+        # 用户 m21835: 「人际关系」改成**手工编辑** —— 以前只有
+        # ``artists_all()`` 按同专辑共同署名自动聚合的那一份, 用户没法改,
+        # 也删不掉误配的人。现在 artists 表里存了 ``relations`` 就以它为准
+        # (哪怕是空列表, 表示「我就要它空着」), 只有完全没有这个键的老数据
+        # 才退回自动聚合, 免得一上线所有人的人际关系突然全空。
+        manual_relations = overlay.get("relations")
+        if isinstance(manual_relations, (list, tuple)):
+            detail["relations_manual"] = [str(one) for one in manual_relations
+                                          if str(one).strip()]
+            detail["relations"] = list(detail["relations_manual"])
+        else:
+            detail["relations_manual"] = []
         # ``artists_all()`` 里 circles 是**字符串列表**, 而其它视图可能给
         # ``{"name", "href"}`` 字典 —— 两种都吃, 否则这里会
         # ``'str' object has no attribute 'get'`` 把整个艺人页打成 500。
