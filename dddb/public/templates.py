@@ -699,7 +699,7 @@ def layout(
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <title>{esc(title)} · {esc(ctx.site_name)}</title>
-<link rel="stylesheet" href="/static/public.css?v=95">
+<link rel="stylesheet" href="/static/public.css?v=96">
 <!-- ?v=2: 图标换过, 但静态资源被 CF/浏览器缓存 1 天, 加版本号强制刷新 -->
 <link rel="icon" href="/static/favicon.svg?v=2" type="image/svg+xml">
 <!-- 唯一的脚本: 同源外链, 只做渐进增强(CSP 只给 script-src 'self') -->
@@ -3218,6 +3218,14 @@ def edit_profile_page(
             "edit-card-member",
         ))
         cards.append(image_card("avatar", "头像"))
+        # 用户 m21835: 人际关系以前只能由「同专辑共同署名」自动聚合出来,
+        # 用户改不了也删不掉 —— 改成手填, 候选复用艺人名单。
+        cards.append(_entity_card(
+            "人际关系",
+            textarea("relations", "相关艺人",
+                     "一行一个名字；这里写的就是详情页显示的内容", rows_no=4),
+            "edit-card-relations",
+        ))
         cards.append(_entity_card("简介", textarea("bio", "简介"), "edit-card-bio"))
     elif kind == "circle":
         # 用户 m21009: 基本资料卡里「社团名 + 活动」合并在一起
@@ -3542,6 +3550,11 @@ def new_entity_page(
             '<p class="field-hint">组织 / 归属关系可以手填；填了不会新建社团，'
             "只在名字对得上已有社团时才显示成链接。</p>"
             + member_rows_editor(()) + "</section>"
+            # 用户 m21835: 人际关系改成手填(以前只能从共同署名自动聚合)。
+            '<section class="panel edit-card edit-card-relations">'
+            '<h2 class="section-title">人际关系</h2>'
+            '<p class="field-hint">一行一个名字；这里写的就是详情页显示的内容</p>'
+            + area("relations", "相关艺人") + "</section>"
             f'<section class="panel"><h2 class="section-title">{i18n.translate("section.description", ctx.lang)}</h2>'
             + area("bio", "简介") + "</section>"
             # 用户 m20229: 相关链接与编辑页一样走行编辑(填网址自动识别链接名);
@@ -7149,7 +7162,9 @@ def artist_detail_page(
     ) or f'<p class="section-note">{i18n.translate("common.none", ctx.lang)}</p>')
     albums = list(artist.get("albums") or [])
     albums_html = album_grid(albums[:12]) if albums else f'<p class="section-note">{i18n.translate("detail.no_albums", ctx.lang)}</p>'
-    relations = list(artist.get("relations") or [])[:24]
+    # 用户 m21835: 人际关系改成手填之后就是用户明确写下的内容,
+    # 不再像以前自动聚合那样截断成 24 条。
+    relations = list(artist.get("relations") or [])
     relations_html = ("".join(
         f'<a class="tag" href="/artist/{esc(quote_segment(r))}">{esc(r)}</a>'
         for r in relations
