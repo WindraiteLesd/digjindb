@@ -3200,26 +3200,21 @@ def edit_profile_page(
         chips = "".join(
             '<span class="person-chip is-static">{}</span>'.format(esc(item))
             for item in derived)
-        alias_opts = "".join(
-            '<option value="{}"></option>'.format(esc(one))
-            for one in alias_choices if str(one).strip())
+        # 用户 m21735: 别名输入框删了, 这里不再需要候选选项;
+        # ``alias_choices`` 仍留在函数签名里(调用方还在传), 只是不用了。
+        # 用户 m21735: 「手工补充」(occupations_text) 与「别名」(aliases) 两个
+        # 输入框删掉 —— 职责与名义本来就由上面那张表逐行填, 职业仍按专辑自动汇总
+        # 展示出来, 不需要再留一个重复的手抄入口。旧值不回填也不清空
+        # (``_do_entity_update`` 只在表单真带了这个字段时才写)。
         cards.append(_entity_card(
             "职责与名义",
             member_rows_editor(_member_rows)
             + '<div class="entity-occupations">'
             + '<p class="field-hint">职业按参与专辑里的职责自动汇总'
-            + ("：" if derived else "（暂无专辑职责，可手工补充）")
+            + ("：" if derived else "")
             + "</p>"
             + ('<div class="chip-row">' + chips + "</div>" if chips else "")
-            + text_input("occupations_text", "手工补充", "、分隔")
-            + "</div>"
-            + '<label class="field auth-field"><span>别名'
-            '<span class="field-hint">、分隔；与已有艺人同名时会自动链到那位艺人</span>'
-            "</span>"
-            '<input type="text" name="aliases" value="{}"'
-            ' list="dl-artist-names" autocomplete="off">'
-            '<datalist id="dl-artist-names">{}</datalist></label>'.format(
-                esc(str(values.get("aliases") or "")), alias_opts),
+            + "</div>",
             "edit-card-member",
         ))
         cards.append(image_card("avatar", "头像"))
@@ -3529,17 +3524,17 @@ def new_entity_page(
             + text("name", "艺名", required=True)
             # 用户 m20554: 首屏不再有「艺名(英)」「艺名(日)」。
             + "</div></section>"
-            '<section class="panel"><h2 class="section-title">本名与别名</h2>'
+            # 用户 m21735: 「别名」输入框与编辑页一起删掉 —— 别名就写在下面
+            # 「职责与名义」表的「名义」列里, 不再单独收一遍。
+            '<section class="panel"><h2 class="section-title">本名</h2>'
             '<div class="form-grid">'
             + text("real_name", "本名")
             + text("real_name_en", "本名(译)")
-            + bind("aliases", "别名", "artist")
             + "</div></section>"
             '<section class="panel"><h2 class="section-title">资料</h2><div class="form-grid">'
             + text("gender", "性别")
             + text("birthday", "生日", input_type="date")
             + text("nationality", "国籍", hint="两位代码, 如 JP/CN")
-            + text("occupations_text", "职业", hint="回车分隔")
             + "</div></section>"
             # 用户 m20827: 成员档案与编辑页一样是行编辑, 建的时候就能加多行。
             # 用户 m21268: 卡名改「职责与名义」, 组织归属允许手填(不会建条目)。
