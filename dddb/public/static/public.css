@@ -2273,16 +2273,54 @@ tr.track-item.is-open .track-toggle { transform: rotate(90deg); }
 }
 /* 用户 m21009: 活动类型改成复选(独立原创同人 / 东方同人 / 商业 / 其它),
    「其它」后面跟一个可填写文本框。 */
-.activity-field .check-row { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+/* 用户 m21537: 原生复选框太小、文字被挤成竖排 —— 改成药丸式开关:
+   整块可点, 勾上时描边与底色一起亮, 文字一律不换行。 */
+/* 活动类型占满整行 —— 它平时跟「社团名」并排放在两列网格里,
+   四个药丸挤在半列宽里必然换行(用户 m21537 的截图)。 */
+.activity-field { grid-column: 1 / -1; }
+.activity-field .check-row { display: flex; flex-wrap: wrap; gap: 8px 10px; }
 .activity-field .check-opt {
-  display: inline-flex; align-items: center; gap: 5px;
-  font-size: 13px; color: var(--text-dim); cursor: pointer;
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 6px 13px 6px 10px;
+  font-size: 13px; line-height: 1.25; white-space: nowrap;
+  color: var(--text-dim); cursor: pointer;
+  border: 1px solid var(--line, #2a2f3a); border-radius: 999px;
+  background: var(--panel-2, rgba(255, 255, 255, .03));
+  transition: border-color .15s ease, background .15s ease, color .15s ease;
 }
-.activity-field .check-opt input[type="checkbox"] { accent-color: var(--accent); }
+.activity-field .check-opt:hover { border-color: var(--accent); color: var(--text); }
+.activity-field .check-opt input[type="checkbox"] {
+  appearance: none; -webkit-appearance: none;
+  width: 15px; height: 15px; flex: none; margin: 0; position: relative;
+  border: 1.5px solid var(--line, #3a4050); border-radius: 4px;
+  background: transparent; cursor: pointer;
+  transition: background .15s ease, border-color .15s ease;
+}
+.activity-field .check-opt input[type="checkbox"]:checked {
+  background: var(--accent); border-color: var(--accent);
+}
+.activity-field .check-opt input[type="checkbox"]:checked::after {
+  content: ""; position: absolute; left: 3.5px; top: 1px;
+  width: 4px; height: 8px; border: solid #0b1220;
+  border-width: 0 2px 2px 0; transform: rotate(45deg);
+}
+/* 勾上时整个药丸一起变色(:has 不支持时退化成只有小方块变色, 仍可用) */
+.activity-field .check-opt:has(input[type="checkbox"]:checked) {
+  border-color: var(--accent); color: var(--text); background: var(--accent-soft);
+}
+.activity-field .check-opt.is-other { padding-right: 9px; }
 .activity-field .check-opt input[type="text"] {
-  width: 8em; padding: 3px 7px; font-size: 12px;
-  border: 1px solid var(--line, #2a2f3a); border-radius: 6px;
+  width: 8.5em; padding: 3px 9px; font-size: 12px;
+  border: 1px solid var(--line, #2a2f3a); border-radius: 999px;
   background: var(--bg-soft, transparent); color: inherit;
+}
+.activity-field .check-opt input[type="text"]:focus {
+  outline: none; border-color: var(--accent);
+}
+@media (max-width: 820px) {
+  .activity-field .check-row { gap: 6px 8px; }
+  .activity-field .check-opt { padding: 5px 11px 5px 9px; font-size: 12px; }
+  .activity-field .check-opt input[type="text"] { width: 7.5em; }
 }
 .entity-image-row { display: flex; align-items: center; gap: 14px; margin-bottom: 10px; }
 .entity-edit-thumb {
