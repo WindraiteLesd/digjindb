@@ -4,6 +4,9 @@
 
 :root {
   --topbar-bg: rgba(12, 16, 23, 0.92);
+  /* 用户 m21835: 顶栏是 sticky 的, 下面那些 position: sticky 的卡片
+     必须让开它, 否则滚起来卡片上半截会钻到顶栏底下被挡住。 */
+  --topbar-h: 68px;
   --bg: #0c1017;
   --bg-soft: #121824;
   --panel: #151c28;
@@ -274,7 +277,7 @@ a:hover { text-decoration: underline; }
 /* ---------- 列表页布局 ---------- */
 
 .layout-split { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 20px; align-items: start; }
-.sidebar { position: sticky; top: 96px; }
+.sidebar { position: sticky; top: calc(var(--topbar-h) + 28px); }
 
 .filters {
   background: var(--panel); border: 1px solid var(--border-soft);
@@ -848,7 +851,7 @@ a:hover { text-decoration: underline; }
   gap: 18px; align-items: start;
 }
 .pc-side {
-  position: sticky; top: 12px; padding: 14px;
+  position: sticky; top: calc(var(--topbar-h) + 12px); padding: 14px;
   background: var(--panel); border: 1px solid #263041; border-radius: 12px;
 }
 .pc-user { display: flex; gap: 10px; align-items: center; margin-bottom: 12px; }
@@ -1111,7 +1114,10 @@ a:hover { text-decoration: underline; }
 /* 艺术家 / 社团详情: 左资料卡 + 右内容 */
 .profile-layout { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 18px; }
 .profile-card {
-  position: sticky; top: 12px; align-self: start; padding: 18px;
+  /* 用户 m21835: 以前是 top: 12px —— 顶栏本身就 68px 高, 一滚
+     资料卡的上半截(头像)就被顶栏压住了。 */
+  position: sticky; top: calc(var(--topbar-h) + 12px);
+  align-self: start; padding: 18px;
   border-radius: 14px; background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.1); display: flex;
   flex-direction: column; gap: 8px; align-items: flex-start;
@@ -2268,6 +2274,7 @@ tr.track-item.is-open .track-toggle { transform: rotate(90deg); }
 .edit-card-bio,
 .edit-card-staff,
 .edit-card-links,
+.edit-card-relations,
 /* 用户 m21599: 「职责与名义」是六列的行编辑, 必须是长卡片占满整行。 */
 .edit-card-member       { grid-column: 1 / -1; }
 @media (max-width: 820px) {
