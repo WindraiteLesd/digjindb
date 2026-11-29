@@ -6360,6 +6360,8 @@ class PublicSite:
                     "bio": field("bio"), "avatar": field("avatar"),
                     # 用户 m20827: 成员档案是「可增删的多行」, 建的时候就写进去。
                     "member_rows": self._member_rows(values),
+                    # 用户 m21835: 人际关系是手填的, 新建时就存下来。
+                    "relations": self._split_names(field("relations")),
                     "links": [{"href": url, "text": label}
                               for label, url in
                               ([{"href": url, "text": label or url}
@@ -6505,6 +6507,9 @@ class PublicSite:
                 "member_type": detail.get("member_type") or "",
                 # 用户 m20827: 成员档案是行编辑, 多行要原样还回去。
                 "member_rows": detail.get("member_rows") or [],
+                # 用户 m21835: 人际关系改手填, 编辑页要能回填 ——
+                # 用 relations_manual(库里的), 不是自动聚合出来的那份。
+                "relations": "\n".join(detail.get("relations_manual") or []),
                 "nature": detail.get("nature") or "",
                 "status": detail.get("status") or "",
             }
@@ -6693,6 +6698,11 @@ class PublicSite:
                     # 仍写上(取第一行), 免得别处还在读它们时突然变空。
                     # 用户把行全删光时存空列表, 不要留一条全空的行。
                     "member_rows": (_rows or _legacy_rows),
+                    # 用户 m21835: 人际关系改成手工填 —— 表单没这一步时
+                    # (零脚本 / 老表单)不写这个键, 库里的旧值不动。
+                    **({"relations": self._split_names(
+                        text_field(values, "relations"))}
+                       if "relations" in values else {}),
                     # 用户 m20229: 头像改成上传 —— 没传新图就保留原来的
                     "avatar": _new_avatar or str(
                         _prev_artist.get("avatar")
