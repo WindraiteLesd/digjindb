@@ -699,7 +699,7 @@ def layout(
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <title>{esc(title)} · {esc(ctx.site_name)}</title>
-<link rel="stylesheet" href="/static/public.css?v=94">
+<link rel="stylesheet" href="/static/public.css?v=95">
 <!-- ?v=2: 图标换过, 但静态资源被 CF/浏览器缓存 1 天, 加版本号强制刷新 -->
 <link rel="icon" href="/static/favicon.svg?v=2" type="image/svg+xml">
 <!-- 唯一的脚本: 同源外链, 只做渐进增强(CSP 只给 script-src 'self') -->
@@ -6955,13 +6955,31 @@ def _member_orgs_html(orgs: Any = (),
     links = index or {}
     parts: list[str] = []
     if isinstance(orgs, str):
-        for org_name in _org_split(orgs):
+        for raw_name in _org_split(orgs):
+            owner = False
+            org_name = raw_name
+            # 用户 m21599: 手填时也要能标「拥有者」—— 名字后缀 (*拥有者)
+            # 或前导 * 都算标记, 渲染成与自动汇总一致的 *拥有者 角标。
+            for mark in ("(*拥有者)", "（*拥有者）", "(拥有者)", "（拥有者）",
+                         "(*owner)", "(owner)"):
+                if org_name.endswith(mark):
+                    owner = True
+                    org_name = org_name[: -len(mark)].strip()
+                    break
+            if org_name.startswith("*"):
+                owner = True
+                org_name = org_name[1:].strip()
+            if not org_name:
+                continue
+            label = esc(org_name)
+            if owner:
+                label += '<span class="org-owner">*拥有者</span>'
             href = safe_url(str(links.get(org_name.lower()) or ""))
             if href:
                 parts.append('<a class="org-link" href="{}">{}</a>'.format(
-                    esc(href), esc(org_name)))
+                    esc(href), label))
             else:
-                parts.append('<span class="org-text">{}</span>'.format(esc(org_name)))
+                parts.append('<span class="org-text">{}</span>'.format(label))
         return " / ".join(parts) if parts else '<span class="muted">—</span>'
     for org in orgs or ():
         if not isinstance(org, Mapping):
@@ -7143,9 +7161,10 @@ def artist_detail_page(
     ) or f'<p class="section-note">{i18n.translate("common.none", ctx.lang)}</p>')
     # 用户 m20554: 职业/别名/类型/性质/组织归属/活动状态聚合成两张卡,
     # 放在简介之前 —— 这几样以前散在资料卡里、职业还跟别名分家。
+    # 用户 m21599: 「职责与名义」是六列表, 塞在窄的右栏里根本看不全 ——
+    # 挪到两栏布局下方单独占满宽度(见 body 组装处)。
     right = (
-        _aggregate_card(artist)
-        + f'<section class="panel"><h2 class="section-title">{i18n.translate("section.description", ctx.lang)}</h2>' + bio_html + "</section>"
+        f'<section class="panel"><h2 class="section-title">{i18n.translate("section.description", ctx.lang)}</h2>' + bio_html + "</section>"
         f'<section class="panel"><h2 class="section-title">{i18n.translate("section.circles", ctx.lang)}</h2>'
         f'<div class="tagrow tagrow-wrap">{circles_html}</div></section>'
         '<section class="panel"><h2 class="section-title">参与专辑</h2>'
@@ -7160,7 +7179,9 @@ def artist_detail_page(
         next_url="/artist/" + quote_segment(name),
     )
     body = (f'<div class="profile-layout">{card}'
-            f'<div class="profile-main">{right}</div></div>{comments_html}')
+            f'<div class="profile-main">{right}</div></div>'
+            f'<div class="profile-wide">{_aggregate_card(artist)}</div>'
+            f'{comments_html}')
     _title_actions = ""
     if ctx.is_editor:
         _title_actions = (
