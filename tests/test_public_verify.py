@@ -420,7 +420,12 @@ class TestRegistrationFlow(unittest.TestCase):
         mailer = V.RecordingMailer()
         challenge = V.new_captcha(store=self.captchas, now=1000.0)
         # 1) 验证码错了 -> 拒绝建号
-        ok, reason = V.check_captcha(challenge["id"], "0", store=self.captchas, now=1001.0)
+        # 注意: 题面是随机算术, 答案本身可能就是 0(比如 "7 - 7 = ?"),
+        # 所以不能拿 "0" 当"错误答案" —— 这里按正确答案 +1 构造一个
+        # **一定不相等**的错答, 否则这条测试会偶发失败。
+        wrong = str(int(answer_of(challenge["question"])) + 1)
+        ok, reason = V.check_captcha(challenge["id"], wrong,
+                                     store=self.captchas, now=1001.0)
         self.assertFalse(ok)
         # 2) 换一道, 答对 -> 建号(带邮箱, 待验证)
         challenge = V.new_captcha(store=self.captchas, now=1002.0)
