@@ -6674,10 +6674,15 @@ class PublicSite:
                     "name_ja": text_field(values, "name_ja").strip(),
                     "real_name": text_field(values, "real_name").strip(),
                     "real_name_en": text_field(values, "real_name_en").strip(),
-                    "aliases": self._split_names(text_field(values, "aliases")),
+                    # 用户 m21735: 这两个输入框已从表单里删掉 —— 只有表单真的
+                    # 带了这个字段才写, 否则 ``text_field`` 取到空串会把旧值抹掉。
+                    **({"aliases": self._split_names(text_field(values, "aliases"))}
+                       if "aliases" in values else {}),
                     "gender": text_field(values, "gender").strip(),
                     "birthday": text_field(values, "birthday").strip(),
-                    "occupations_text": text_field(values, "occupations_text").strip(),
+                    **({"occupations_text":
+                        text_field(values, "occupations_text").strip()}
+                       if "occupations_text" in values else {}),
                     "nationality": text_field(values, "nationality").strip().upper()[:2],
                     "bio": text_field(values, "bio").strip(),
                     # 用户 m20554: 成员档案的三列
