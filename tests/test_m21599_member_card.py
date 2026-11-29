@@ -86,8 +86,12 @@ class TestWideCardCss(unittest.TestCase):
         return found.group(1)
 
     def test_member_card_spans_full_row(self):
-        body = self._rule(".edit-card-links,\n/* 用户 m21599: 「职责与名义」是六列的行编辑, 必须是长卡片占满整行。 */\n.edit-card-member")
-        self.assertIn("grid-column: 1 / -1", body)
+        # 选择器组里还会加进别的卡(用户 m21835 加了 .edit-card-relations),
+        # 所以只认这条规则自己的结尾选择器, 不锁死整段文本。
+        found = re.search(r"\.edit-card-member\s*\{([^}]*)\}", self.css, re.S)
+        self.assertIsNotNone(found, ".edit-card-member 规则不存在")
+        assert found is not None
+        self.assertIn("grid-column: 1 / -1", found.group(1))
 
     def test_profile_wide_exists(self):
         body = self._rule(".profile-wide")
