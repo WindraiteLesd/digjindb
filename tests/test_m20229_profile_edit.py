@@ -107,21 +107,24 @@ class TestArtistEditPage(unittest.TestCase):
         self.assertIn('type="file" name="avatar"', html)
         self.assertNotIn('name="avatar" value=', html)
 
-    def test_occupations_auto_and_manual(self) -> None:
+    def test_occupations_are_read_only_summary(self) -> None:
         html = T.edit_profile_page(_ctx(), "artist", "甲",
                                    values={"name": "甲"},
                                    occupations=["编曲", "作曲"])
-        # 用户 m21268: 文案改成「职业按参与专辑里的职责自动汇总」
+        # 用户 m21268: 文案是「职业按参与专辑里的职责自动汇总」
         self.assertIn("职业按参与专辑里的职责自动汇总", html)
         self.assertIn("编曲", html)
-        self.assertIn('name="occupations_text"', html)
+        # 用户 m21735: 「手工补充」输入框已删 —— 职业只在上面那张表里逐行填。
+        self.assertNotIn('name="occupations_text"', html)
 
-    def test_alias_datalist(self) -> None:
+    def test_alias_input_removed(self) -> None:
+        """用户 m21735: 别名不再单独收一遍, 写在「职责与名义」表的「名义」列里."""
         html = T.edit_profile_page(_ctx(), "artist", "甲",
                                    values={"name": "甲", "aliases": "乙"},
                                    alias_choices=["乙", "丙"])
-        self.assertIn('list="dl-artist-names"', html)
-        self.assertIn('<option value="乙"></option>', html)
+        self.assertNotIn('name="aliases"', html)
+        self.assertNotIn('list="dl-artist-names"', html)
+        self.assertIn('name="member_name"', html)
 
     def test_links_use_row_editor(self) -> None:
         html = T.edit_profile_page(_ctx(), "artist", "甲",
