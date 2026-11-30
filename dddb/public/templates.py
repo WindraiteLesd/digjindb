@@ -699,11 +699,11 @@ def layout(
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <title>{esc(title)} · {esc(ctx.site_name)}</title>
-<link rel="stylesheet" href="/static/public.css?v=96">
+<link rel="stylesheet" href="/static/public.css?v=97">
 <!-- ?v=2: 图标换过, 但静态资源被 CF/浏览器缓存 1 天, 加版本号强制刷新 -->
 <link rel="icon" href="/static/favicon.svg?v=2" type="image/svg+xml">
 <!-- 唯一的脚本: 同源外链, 只做渐进增强(CSP 只给 script-src 'self') -->
-<script src="/static/public.js?v=79" defer></script>
+<script src="/static/public.js?v=80" defer></script>
 <script src="/static/cover-crop.js?v=9" defer></script>
 <script src="/static/infobox.js?v=12" defer></script>
 </head>
@@ -3046,6 +3046,68 @@ def _pair_member_rows(rows: Sequence[Mapping[str, Any]]) -> str:
     return "".join(out)
 
 
+# 人际关系候选池上限 —— 只是个联想列表, 不是数据源。
+MAX_RELATION_CHOICES = 400
+
+
+def relation_chips_editor(
+    names: Sequence[str] = (),
+    choices: Sequence[Any] = (),
+) -> str:
+    """人际关系: 与「制作人员」**同一套**行内 chip 交互(用户 m22070).
+
+    以前这里是一个 ``textarea``, 一行一个名字 —— 用户看不出「这块能改」,
+    也没法像制作人员那样点 × 把自动关联错的人从列表里删掉。现在改成:
+
+      * 输入名字回车 -> 行内加一个 chip;
+      * 每个 chip 带 ×, 点掉就少一个人;
+      * 输入时给库内艺人候选(有候选就用候选, 没候选也能手输);
+      * 候选**必须截断** —— 线上 ``artists_all()`` 有近 4000 个名字, 全渲成
+        ``<button>`` 会让编辑页从 12KB 涨到 428KB(用户 m22070 上线后实测);
+      * 真正提交的是隐藏域 ``relations``, 用**换行**拼 —— 与
+        :meth:`PublicSite._split_names` 的换行语义一致(名字里可能含「、」)。
+    """
+    # 候选只用来「打字时联想」, 留几百个足够, 剩下的用户照样能手输。
+    choices = list(choices)[:MAX_RELATION_CHOICES]
+    seen: list[str] = []
+    for one in names:
+        text = str(one or "").strip()
+        if text and text not in seen:
+            seen.append(text)
+    chips = "".join(
+        '<span class="credit-person-chip" data-name="{}">{}'
+        '<button type="button" class="credit-person-x"'
+        ' data-rel-person-del="1" aria-label="移除 {}">×</button></span>'
+        .format(esc(one), esc(one), esc(one))
+        for one in seen)
+    options: list[str] = []
+    for one in choices:
+        if isinstance(one, Mapping):
+            name = str(one.get("name") or "").strip()
+            eid = str(one.get("id") or "")
+        else:
+            name = str(one or "").strip()
+            eid = ""
+        if name:
+            options.append(
+                '<button type="button" class="person-suggest" data-name="{}"'
+                ' data-entity-id="{}">{}</button>'.format(
+                    esc(name), esc(eid), esc(name)))
+    return (
+        '<div class="field auth-field credit-people-field" data-rel-editor="1">'
+        '<span>相关艺人<span class="field-hint">输入名字后回车加入</span></span>'
+        '<div class="credit-people-box">'
+        '<div class="credit-people-chips">' + chips + "</div>"
+        '<input type="text" class="credit-person-input rel-person-input"'
+        ' placeholder="输入艺人名后回车" autocomplete="off">'
+        "</div>"
+        '<input type="hidden" name="relations" value="'
+        + esc("\n".join(seen)) + '">'
+        '<div class="people-suggest-list" hidden>' + "".join(options) + "</div>"
+        "</div>"
+    )
+
+
 def member_rows_editor(rows: Sequence[Mapping[str, Any]] = ()) -> str:
     """成员档案的行编辑器(新建页用; 编辑页直接内联同一段)."""
     prepared = list(rows) or [{name: "" for name, _, _ in MEMBER_ROW_FIELDS}]
@@ -3069,6 +3131,7 @@ def edit_profile_page(
     has_logo: bool = False,
     occupations: Sequence[str] = (),
     alias_choices: Sequence[str] = (),
+    relation_choices: Sequence[str] = (),
 ) -> str:
     """云端资料录入: 卡片分组, 图片走上传, 链接/成员走行编辑.
 
@@ -3220,10 +3283,13 @@ def edit_profile_page(
         cards.append(image_card("avatar", "头像"))
         # 用户 m21835: 人际关系以前只能由「同专辑共同署名」自动聚合出来,
         # 用户改不了也删不掉 —— 改成手填, 候选复用艺人名单。
+        # 用户 m22070: 光给一个 textarea 用户根本看不出这块能改, 也不像
+        # 「制作人员」那样能点 × 删人 —— 换成同一套行内 chip 编辑器。
         cards.append(_entity_card(
             "人际关系",
-            textarea("relations", "相关艺人",
-                     "一行一个名字；这里写的就是详情页显示的内容", rows_no=4),
+            relation_chips_editor(
+                str(values.get("relations") or "").splitlines(),
+                [str(one) for one in relation_choices]),
             "edit-card-relations",
         ))
         cards.append(_entity_card("简介", textarea("bio", "简介"), "edit-card-bio"))
@@ -3550,11 +3616,14 @@ def new_entity_page(
             '<p class="field-hint">组织 / 归属关系可以手填；填了不会新建社团，'
             "只在名字对得上已有社团时才显示成链接。</p>"
             + member_rows_editor(()) + "</section>"
-            # 用户 m21835: 人际关系改成手填(以前只能从共同署名自动聚合)。
+            # 用户 m22070: 与编辑页同一套行内 chip(输入回车加入 / 点 × 删除),
+            # 候选来自库内艺人, 手输也行。
             '<section class="panel edit-card edit-card-relations">'
             '<h2 class="section-title">人际关系</h2>'
-            '<p class="field-hint">一行一个名字；这里写的就是详情页显示的内容</p>'
-            + area("relations", "相关艺人") + "</section>"
+            + relation_chips_editor(
+                str(field("relations") or "").splitlines(),
+                list(bind_options.get("artist") or ()))
+            + "</section>"
             f'<section class="panel"><h2 class="section-title">{i18n.translate("section.description", ctx.lang)}</h2>'
             + area("bio", "简介") + "</section>"
             # 用户 m20229: 相关链接与编辑页一样走行编辑(填网址自动识别链接名);
