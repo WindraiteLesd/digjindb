@@ -704,7 +704,7 @@ def layout(
 <!-- ?v=2: 图标换过, 但静态资源被 CF/浏览器缓存 1 天, 加版本号强制刷新 -->
 <link rel="icon" href="/static/favicon.svg?v=2" type="image/svg+xml">
 <!-- 唯一的脚本: 同源外链, 只做渐进增强(CSP 只给 script-src 'self') -->
-<script src="/static/public.js?v=81" defer></script>
+<script src="/static/public.js?v=82" defer></script>
 <script src="/static/cover-crop.js?v=9" defer></script>
 <script src="/static/infobox.js?v=12" defer></script>
 </head>
@@ -6437,17 +6437,20 @@ def edit_album_page(
     #   * 词条行只有「职责」+「人员选择」, 人员从上方按钮里点选
     #   * 选中的人若还不在上方, JS 会自动补一个按钮
     #   * 保存: artists = 全部按钮; credit_role[i] / credit_name[i] = 每行
-    _credit_split = re.compile(r"[、,，/]")
+    # 词条里的人名只用「、」与换行拆 —— **不能拿 `/` `,` 当分隔符**:
+    #   `BlackY's BEATFLOOR Luminaria`、`Riku, Clion` 这类名字本身就带
+    #   这些字符, 切开就变成两个假艺人, 再被并进 artists 就污染了整张碟。
+    _credit_split = re.compile(r"[、\r\n]+")
+    # **artists 隐藏域的基底 = 专辑自己的 artists, 一个不多一个不少。**
+    # 以前这里还会把每条词条里的人名并进来 —— 后果是「词条里的人」被当成
+    # 「这张碟的艺人」提交回去: 线上 Chronostasis 一次普通保存就把 10 个艺人
+    # 变成 12 个, 其中 3 个是那条 `circle` 词条的社团名被 `/` 劈出来的碎片。
+    # 词条与 artists 是两件事: 词条记「谁做了什么」, artists 记「这张碟是谁的」。
     _all_people: list[str] = []
     for _name in [str(a).strip() for a in (album.get("artists") or [])
                   if str(a).strip()]:
         if _name not in _all_people:
             _all_people.append(_name)
-    for _row in credit_rows:
-        for _part in _credit_split.split(str(_row.get("name") or "")):
-            _one = _part.strip()
-            if _one and _one not in _all_people:
-                _all_people.append(_one)
 
     def _people_chip(name: str, roles: Sequence[str] = ()) -> str:
         """**只读**人员按钮: 显示「职责 · 人名」(与详情页一致).
@@ -6587,6 +6590,8 @@ def edit_album_page(
               esc(_base_people), esc(_role_labels_json))
         + _people_chips
         + "</div>"
+        # 这个隐藏域**只放专辑 artists**(见 _all_people 上面的注释) ——
+        # 词条里的人不再并进来, 前端的 rebuildSummary() 也不会往里写。
         + '<input type="hidden" name="artists" value="{}">'.format(
             esc(_base_people))
         # 艺人候选池: 只给下方词条行的输入框做联想, 界面上看不见。
