@@ -61,14 +61,24 @@ class TestPeopleUnifiedList(unittest.TestCase):
         self.assertEqual(len(self.chips), len(set(self.chips)),
                          "上方按钮不能有重复")
 
-    def test_artists_hidden_field_has_all(self) -> None:
+    def test_artists_hidden_field_has_only_album_artists(self) -> None:
+        """artists 隐藏域只放专辑 artists —— 词条里的人不能混进来.
+
+        以前这里断言「词条里的人也在 artists 隐藏字段里」, 那条规则正是
+        Chronostasis 事故的成因: 编辑页把词条里的人一并塞进 artists,
+        保存时整批写回 albums.artists, 假艺人与重复项就是这么来的。
+        词条里的人仍然要出现在**上方按钮**(见 test_chips_include_credit_names),
+        但那是只读汇总, 不参与提交。
+        """
         m = re.search(r'<input type="hidden" name="artists" value="([^"]*)"',
                       self.credits)
         self.assertIsNotNone(m)
         value = m.group(1)
-        for name in ("Riku", "川合機械", "Ryo Mishima"):
-            self.assertIn(name, value,
-                          f"{name} 不在 artists 隐藏字段里")
+        self.assertEqual(value.split("\n"), ["Riku", "Clion"],
+                         "artists 隐藏字段只该含专辑自己声明的艺人")
+        for name in ("川合機械", "Ryo Mishima", "Illustration"):
+            self.assertNotIn(name, value,
+                             f"{name} 只在词条里, 不该写进 artists")
 
     def test_credit_rows_keep_role_input(self) -> None:
         """词条行数 = 实际数据条数(**不再自动补空行**)。"""
