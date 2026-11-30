@@ -1351,33 +1351,51 @@
     if (!host) { return; }
     var hidden = host.querySelector('input[type="hidden"][name="relations"]');
     var input = host.querySelector(".rel-person-input");
+    var labelInput = host.querySelector(".rel-label-input");
     var chips = host.querySelector(".credit-people-chips");
     var pool = host.querySelector(".people-suggest-list");
     var box = host.querySelector(".credit-suggest");
     if (!hidden || !input || !chips) { return; }
+    /* 一条关系 = 可选的前置标签 + 名字, 与 dddb/public/relations.py 对齐:
+       有标签时隐藏域里写成 "标签\t名字", 没有就只写名字。 */
+    var SEP = "\t";
 
-    function names() {
+    function rows() {
       var out = [];
       Array.prototype.forEach.call(
         chips.querySelectorAll(".credit-person-chip"), function (one) {
           var name = String(one.getAttribute("data-name") || "").trim();
-          if (name && out.indexOf(name) === -1) { out.push(name); }
+          var label = String(one.getAttribute("data-label") || "").trim();
+          if (name) { out.push({ label: label, name: name }); }
         });
       return out;
     }
 
-    function write() {
-      hidden.value = names().join("\n");
+    function names() {
+      return rows().map(function (one) { return one.name; });
     }
 
-    function addChip(name) {
+    function write() {
+      hidden.value = rows().map(function (one) {
+        return one.label ? (one.label + SEP + one.name) : one.name;
+      }).join("\n");
+    }
+
+    function addChip(label, name) {
       var value = String(name || "").trim();
       if (!value) { return false; }
       if (names().indexOf(value) !== -1) { return true; }
       var chip = document.createElement("span");
-      chip.className = "credit-person-chip";
+      chip.className = "credit-person-chip rel-chip";
       chip.setAttribute("data-name", value);
-      chip.textContent = value;
+      chip.setAttribute("data-label", String(label || "").trim());
+      if (label) {
+        var lead = document.createElement("span");
+        lead.className = "rel-label";
+        lead.textContent = label;
+        chip.appendChild(lead);
+      }
+      chip.appendChild(document.createTextNode(value));
       var del = document.createElement("button");
       del.type = "button";
       del.className = "credit-person-x";
@@ -1389,8 +1407,8 @@
       return true;
     }
 
-    function add(name) {
-      if (!addChip(name)) { return false; }
+    function add(label, name) {
+      if (!addChip(label, name)) { return false; }
       write();
       return true;
     }
@@ -1413,12 +1431,26 @@
       if (el) { el.style.display = "none"; el.textContent = ""; }
     }
 
-    function renderSuggest() {
+    function drawSuggest(names) {
       var el = boxOf();
       if (!el) { return; }
-      var needle = String(input.value || "").trim().toLowerCase();
-      if (!needle || !pool) { closeSuggest(); return; }
-      var have = names().map(function (one) { return one.toLowerCase(); });
+      el.textContent = "";
+      if (!names || !names.length) { el.style.display = "none"; return; }
+      names.slice(0, 20).forEach(function (item) {
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "credit-suggest-item";
+        btn.setAttribute("data-name", item.name);
+        btn.setAttribute("data-entity-id", item.eid || "");
+        btn.textContent = item.name;
+        el.appendChild(btn);
+      });
+      el.style.display = "block";
+    }
+
+    /* 本地 400 个候选先筛; 筛不出东西再问服务端(全库近 4000 个名字). */
+    function localHits(needle, have) {
+      if (!pool) { return []; }
       if (!window.__relArtistPool) {
         window.__relArtistPool = Array.prototype.map.call(
           pool.querySelectorAll(".person-suggest"), function (one) {
@@ -1428,40 +1460,57 @@
             };
           });
       }
-      var hits = window.__relArtistPool.filter(function (one) {
+      return window.__relArtistPool.filter(function (one) {
         var name = one.name || "";
         if (!name) { return false; }
         if (have.indexOf(name.toLowerCase()) !== -1) { return false; }
         return name.toLowerCase().indexOf(needle) !== -1
           || (!!one.eid && one.eid === needle);
       });
-      el.textContent = "";
-      if (!hits.length) { el.style.display = "none"; return; }
-      hits.slice(0, 20).forEach(function (item) {
-        var btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "credit-suggest-item";
-        btn.setAttribute("data-name", item.name);
-        btn.setAttribute("data-entity-id", item.eid);
-        btn.textContent = item.name;
-        el.appendChild(btn);
-      });
-      el.style.display = "block";
     }
 
-    /* ---- 回车加入 ---- */
+    var suggestSeq = 0;
+    function remoteHits(needle, have) {
+      var seq = ++suggestSeq;
+      window.fetch("/relation-suggest?q=" + encodeURIComponent(needle),
+                   { credentials: "same-origin" })
+        .then(function (res) { return res.json(); })
+        .then(function (data) {
+          if (seq !== suggestSeq) { return; }     /* 后来的输入已经覆盖它 */
+          var names = (data && data.names) || [];
+          drawSuggest(names.filter(function (name) {
+            return name && have.indexOf(String(name).toLowerCase()) === -1;
+          }).map(function (name) { return { name: name, eid: "" }; }));
+        })
+        .catch(function () { /* 查询失败就当没候选, 手输照旧 */ });
+    }
+
+    function renderSuggest() {
+      var needle = String(input.value || "").trim().toLowerCase();
+      if (!needle) { closeSuggest(); return; }
+      var have = names().map(function (one) { return one.toLowerCase(); });
+      var hits = localHits(needle, have);
+      if (hits.length) { drawSuggest(hits); return; }
+      remoteHits(needle, have);
+    }
+
+    /* ---- 回车加入(关系框里回车 = 换到名字框, 不提交表单) ---- */
     host.addEventListener("keydown", function (e) {
       if (e.key !== "Enter" && e.keyCode !== 13) { return; }
-      if (!e.target || !e.target.classList
-          || !e.target.classList.contains("rel-person-input")) {
+      if (!e.target || !e.target.classList) { return; }
+      if (e.target.classList.contains("rel-label-input")) {
+        e.preventDefault();
+        input.focus();
         return;
       }
+      if (!e.target.classList.contains("rel-person-input")) { return; }
       e.preventDefault();
       String(input.value || "").split(/[、,，]/).forEach(function (one) {
         var name = one.trim();
-        if (name) { add(name); }
+        if (name) { add(labelInput ? labelInput.value : "", name); }
       });
       input.value = "";
+      if (labelInput) { labelInput.value = ""; }
       closeSuggest();
     });
 
@@ -1480,8 +1529,9 @@
         ? e.target.closest(".credit-suggest-item") : null;
       if (!btn) { return; }
       e.preventDefault();
-      add(btn.getAttribute("data-name"));
+      add(labelInput ? labelInput.value : "", btn.getAttribute("data-name"));
       input.value = "";
+      if (labelInput) { labelInput.value = ""; }
       closeSuggest();
       input.focus();
     });
@@ -1510,8 +1560,14 @@
       if (!e.target || e.target.name !== "relations") { return; }
       chips.textContent = "";
       String(hidden.value || "").split(/[\r\n]+/).forEach(function (part) {
-        var name = part.trim();
-        if (name) { addChip(name); }
+        var line = part.trim();
+        if (!line) { return; }
+        var at = line.indexOf(SEP);
+        if (at >= 0) {
+          addChip(line.slice(0, at).trim(), line.slice(at + 1).trim());
+        } else {
+          addChip("", line);
+        }
       });
       write();
     });
