@@ -915,6 +915,29 @@ def split_list(value: str) -> list[str]:
     return out
 
 
+def split_people(value: str, *, newline_only: bool = False) -> list[str]:
+    """人员名单拆分: **只认换行与「、」**.
+
+    与 :func:`split_list` 的区别是**不拿 `,` `/` `;` 当分隔符** ——
+    ``BlackY's BEATFLOOR Luminaria``、``Riku, Clion`` 这类名字本身就带这些
+    字符, 用 :func:`split_list` 切会把一个人拆成两个假艺人, 而编辑页保存时
+    这些人还会被并进专辑 artists(线上 Chronostasis 事故: 10 个艺人保存一次
+    变 12 个, 其中 3 个是词条名被 `/` 劈出来的碎片)。
+
+    **有换行就只按换行拆** —— 换行是编辑页给 ``artists`` 隐藏域用的分隔符,
+    多行说明每行就是一个完整名字(可能本身带「、」), 再拿「、」切就切坏了。
+    没有换行时退回按「、」拆, 兼容旧数据里 ``A、B`` 这种单行写法。
+    """
+    text = str(value or "")
+    parts = text.splitlines() if "\n" in text else re.split(r"[、]+", text)
+    out: list[str] = []
+    for part in parts:
+        one = part.strip()
+        if one and one not in out:
+            out.append(one)
+    return out
+
+
 # --------------------------------------------------------------------------
 # multipart/form-data(头像上传) —— 极简解析, 纯函数
 # --------------------------------------------------------------------------
@@ -1116,7 +1139,7 @@ def parse_album_form(
         if _keep_extra and not original and not alias:
             original, alias = _late.get((role, name), ("", ""))
         raw_role = _opt(raw_roles, position)
-        for one in split_list(name):
+        for one in split_people(name):
             item: dict[str, Any] = {"role": role or "artist", "name": one}
             if original:
                 item["original"] = original
@@ -1230,7 +1253,8 @@ def parse_album_form(
         "title_romaji": text_field(values, "title_romaji"),
         "circle": _dedup_circles[0] if _dedup_circles else "",
         "circles": _dedup_circles,
-        "artists": split_list(text_field(values, "artists")),
+        "artists": split_people(text_field(values, "artists"),
+                                   newline_only=True),
         "release_date": release_date,
         "event": _ev,  # (resale) 已归入标签, 见下方 _ev/_tags 计算
         "catalog_no": text_field(values, "catalog_no"),
@@ -2718,7 +2742,7 @@ class PublicSite:
             # **编辑页必须用带外链名称的数据**: 公开端视图的 urls 只有
             # {"url","href"}(合规要求: HTML 里不出现来源站名), 拿它渲染
             # 编辑表单会让 url_key 全空 -> 保存后名称退化成 link1/link2。
-            edit_album = self._album_with_url_names(key) or album
+            edit_album = self._album_for_edit(key) or album
             # 编辑界面是**固定网格布局**(不拖动/不切大小), 不再读布局偏好
             return self._html(T.edit_album_page(
                 self.context(state, active="albums"),
@@ -5308,6 +5332,61 @@ class PublicSite:
         merged = dict(view)
         merged["urls"] = ordered
         return merged
+
+    def _album_for_edit(self, key: str) -> dict[str, Any] | None:
+        """编辑页用的完整数据: 公开视图 + 外链名 + **逐条 credits**.
+
+        ``make_view()`` 会把 credits 按职责 ``group_credits()`` 合并成几行
+        (详情页要的形态)。编辑页拿着合并结果渲染, 就会出现「库里 11 条词条,
+        编辑页只有 2 行」——用户改完这 2 行保存, 20 个人被拼成 2 条巨型词条,
+        线上 Chronostasis 的重复就是这样来的。这里把 credits 换回 payload
+        原文的逐条列表, 与下面 :meth:`_raw_url_map` 给 urls 补名称完全同构。
+        """
+        merged = self._album_with_url_names(key)
+        if not isinstance(merged, dict):
+            return None
+        payload = self._raw_payload(key)
+        raw_credits = payload.get("credits") if isinstance(payload, Mapping) else None
+        if isinstance(raw_credits, (list, tuple)) and raw_credits:
+            rows: list[dict[str, str]] = []
+            for entry in raw_credits:
+                if not isinstance(entry, Mapping):
+                    continue
+                role = str(entry.get("role") or "").strip()
+                name = str(entry.get("name") or entry.get("who") or "").strip()
+                if not name:
+                    continue
+                row: dict[str, str] = {"role": role, "name": name}
+                for extra in ("original", "alias", "raw_role"):
+                    value = str(entry.get(extra) or "").strip()
+                    if value:
+                        row[extra] = value
+                rows.append(row)
+            if rows:
+                merged["credits"] = rows
+        return merged
+
+    def _raw_payload(self, key: str) -> dict[str, Any]:
+        """从 payload 原文读整条记录(只给编辑页用, 不涉及公开端合规)."""
+        if not key or self.db_path is None:
+            return {}
+        try:
+            import json as _json
+            import sqlite3 as _sqlite3
+
+            conn = _sqlite3.connect(str(self.db_path), timeout=5.0)
+            try:
+                row = conn.execute(
+                    "SELECT payload FROM albums WHERE key = ?", (str(key),)
+                ).fetchone()
+            finally:
+                conn.close()
+            if not row or not row[0]:
+                return {}
+            payload = _json.loads(row[0])
+        except Exception:                 # noqa: BLE001
+            return {}
+        return payload if isinstance(payload, dict) else {}
 
     def _raw_url_map(self, key: str) -> dict[str, str]:
         """从 payload 原文读 ``{名称: url}``(只给编辑页用)."""
