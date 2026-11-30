@@ -2790,6 +2790,15 @@ tr.track-item.is-open .track-toggle { transform: rotate(90deg); }
 }
 .credit-person-input::placeholder { opacity: .45; }
 
+/* 人际关系卡(v22070): 复用词条那套 chip / 候选样式, 只补两条
+   1. 编辑器要占满卡片宽度 —— 它是整张卡里唯一的控件;
+   2. 候选框绝对定位的锚点在 .credit-people-box 上, 卡片内边距下
+      需要 min-width: 0, 否则长名字会把格子撑破。 */
+.edit-card-relations .credit-people-field { width: 100%; min-width: 0; }
+.edit-card-relations .credit-people-box { min-height: 34px; }
+/* 新建页那张卡没有 .edit-card-profile, 但也得是一样的盒子 */
+.edit-card-relations .people-suggest-list { display: none; }
+
 /* 提示变警示色(没填人员就按职责回车时) */
 .field-hint.is-warn {
   color: var(--danger, #e5484d);
