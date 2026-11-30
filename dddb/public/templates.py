@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from . import i18n
 from . import linknames as link_names
+from . import relations
 from .markdown import markdown_to_html
 
 import json
@@ -699,11 +700,11 @@ def layout(
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <title>{esc(title)} · {esc(ctx.site_name)}</title>
-<link rel="stylesheet" href="/static/public.css?v=97">
+<link rel="stylesheet" href="/static/public.css?v=98">
 <!-- ?v=2: 图标换过, 但静态资源被 CF/浏览器缓存 1 天, 加版本号强制刷新 -->
 <link rel="icon" href="/static/favicon.svg?v=2" type="image/svg+xml">
 <!-- 唯一的脚本: 同源外链, 只做渐进增强(CSP 只给 script-src 'self') -->
-<script src="/static/public.js?v=80" defer></script>
+<script src="/static/public.js?v=81" defer></script>
 <script src="/static/cover-crop.js?v=9" defer></script>
 <script src="/static/infobox.js?v=12" defer></script>
 </head>
@@ -3050,8 +3051,20 @@ def _pair_member_rows(rows: Sequence[Mapping[str, Any]]) -> str:
 MAX_RELATION_CHOICES = 400
 
 
+def _relation_chip(label: str, name: str) -> str:
+    """一条人际关系的小标签。有前置关系时标签显示在名字**前面**。"""
+    lead = ('<span class="rel-label">{}</span>'.format(esc(label))
+            if label else "")
+    return (
+        '<span class="credit-person-chip rel-chip" data-name="{}"'
+        ' data-label="{}">{}{}'
+        '<button type="button" class="credit-person-x"'
+        ' data-rel-person-del="1" aria-label="移除 {}">×</button></span>'
+        .format(esc(name), esc(label), lead, esc(name), esc(name)))
+
+
 def relation_chips_editor(
-    names: Sequence[str] = (),
+    rows: Sequence[Any] = (),
     choices: Sequence[Any] = (),
 ) -> str:
     """人际关系: 与「制作人员」**同一套**行内 chip 交互(用户 m22070).
@@ -3066,20 +3079,16 @@ def relation_chips_editor(
         ``<button>`` 会让编辑页从 12KB 涨到 428KB(用户 m22070 上线后实测);
       * 真正提交的是隐藏域 ``relations``, 用**换行**拼 —— 与
         :meth:`PublicSite._split_names` 的换行语义一致(名字里可能含「、」)。
+
+    用户 m22489: 关系的前面还能写一句「他是我什么人」(友人 / 師弟 / 同人
+    社团…)。标签单独一个输入框, 加 chip 时一并带上; ``rows`` 因此可以传
+    ``[{"label","name"}]`` / ``"友人\\tilli"`` / ``"illi"`` 三种形状,
+    解码统一交给 :mod:`dddb.public.relations`。
     """
     # 候选只用来「打字时联想」, 留几百个足够, 剩下的用户照样能手输。
     choices = list(choices)[:MAX_RELATION_CHOICES]
-    seen: list[str] = []
-    for one in names:
-        text = str(one or "").strip()
-        if text and text not in seen:
-            seen.append(text)
-    chips = "".join(
-        '<span class="credit-person-chip" data-name="{}">{}'
-        '<button type="button" class="credit-person-x"'
-        ' data-rel-person-del="1" aria-label="移除 {}">×</button></span>'
-        .format(esc(one), esc(one), esc(one))
-        for one in seen)
+    seen = relations.decode_payload(rows)
+    chips = "".join(_relation_chip(one["label"], one["name"]) for one in seen)
     options: list[str] = []
     for one in choices:
         if isinstance(one, Mapping):
@@ -3095,14 +3104,16 @@ def relation_chips_editor(
                     esc(name), esc(eid), esc(name)))
     return (
         '<div class="field auth-field credit-people-field" data-rel-editor="1">'
-        '<span>相关艺人<span class="field-hint">输入名字后回车加入</span></span>'
+        '<span>相关艺人<span class="field-hint">先写关系（可留空），再输名字后回车</span></span>'
         '<div class="credit-people-box">'
         '<div class="credit-people-chips">' + chips + "</div>"
+        '<input type="text" class="credit-person-input rel-label-input"'
+        ' placeholder="关系（友人 / 師弟…）" autocomplete="off">'
         '<input type="text" class="credit-person-input rel-person-input"'
         ' placeholder="输入艺人名后回车" autocomplete="off">'
         "</div>"
         '<input type="hidden" name="relations" value="'
-        + esc("\n".join(seen)) + '">'
+        + esc(relations.encode(seen)) + '">'
         '<div class="people-suggest-list" hidden>' + "".join(options) + "</div>"
         "</div>"
     )
@@ -3288,7 +3299,7 @@ def edit_profile_page(
         cards.append(_entity_card(
             "人际关系",
             relation_chips_editor(
-                str(values.get("relations") or "").splitlines(),
+                values.get("relations") or (),
                 [str(one) for one in relation_choices]),
             "edit-card-relations",
         ))
@@ -3621,7 +3632,7 @@ def new_entity_page(
             '<section class="panel edit-card edit-card-relations">'
             '<h2 class="section-title">人际关系</h2>'
             + relation_chips_editor(
-                str(field("relations") or "").splitlines(),
+                field("relations") or (),
                 list(bind_options.get("artist") or ()))
             + "</section>"
             f'<section class="panel"><h2 class="section-title">{i18n.translate("section.description", ctx.lang)}</h2>'
@@ -7233,10 +7244,13 @@ def artist_detail_page(
     albums_html = album_grid(albums[:12]) if albums else f'<p class="section-note">{i18n.translate("detail.no_albums", ctx.lang)}</p>'
     # 用户 m21835: 人际关系改成手填之后就是用户明确写下的内容,
     # 不再像以前自动聚合那样截断成 24 条。
-    relations = list(artist.get("relations") or [])
+    # 用户 m22489: 每条前面可以带一句「他是我什么人」(友人 / 師弟 …)。
+    _relation_rows = relations.decode_payload(list(artist.get("relations") or []))
     relations_html = ("".join(
-        f'<a class="tag" href="/artist/{esc(quote_segment(r))}">{esc(r)}</a>'
-        for r in relations
+        f'<a class="tag rel-tag" href="/artist/{esc(quote_segment(one["name"]))}">'
+        + (f'<span class="rel-label">{esc(one["label"])}</span>' if one["label"] else "")
+        + f'{esc(one["name"])}</a>'
+        for one in _relation_rows
     ) or f'<p class="section-note">{i18n.translate("common.none", ctx.lang)}</p>')
     # 用户 m20554: 职业/别名/类型/性质/组织归属/活动状态聚合成两张卡,
     # 放在简介之前 —— 这几样以前散在资料卡里、职业还跟别名分家。
