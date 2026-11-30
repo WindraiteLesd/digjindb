@@ -70,8 +70,10 @@ class TestRelationsAreManual(unittest.TestCase):
         self.assertIn('"relations": self._split_names(field("relations"))', src)
 
     def test_form_backfills_relations(self) -> None:
+        # m22070: 回填的必须是**详情页显示的那一份**, 而是不手填的原值 ——
+        # 否则用户看到的和编辑框里的对不上。
         src = inspect.getsource(site_mod.PublicSite._entity_form_values)
-        self.assertIn('detail.get("relations_manual")', src)
+        self.assertIn('detail.get("relations")', src)
 
     def test_no_stale_hint(self) -> None:
         tpl = (ROOT / "dddb/public/templates.py").read_text(encoding="utf-8")
