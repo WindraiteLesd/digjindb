@@ -1337,6 +1337,189 @@
   }
 
   /* ==========================================================================
+     人际关系: 与「制作人员」同一套行内 chip(用户 m22070)
+     ------------------------------------------------------------------------
+     以前这里是一个 textarea, 一行一个名字 —— 用户看不出这块能改, 也删不掉
+     自动关联错的人(他报的「仍存在自动关联」)。现在:
+       * 输入名字回车 -> 行内加一个 chip, 点 × 删掉;
+       * 输入时给库内艺人候选(候选池是页面里那个 hidden 的
+         .people-suggest-list, 与词条用的是同一份);
+       * 提交的是隐藏域 relations, 用**换行**拼(名字里可能含「、」)。
+     ========================================================================== */
+  function setupRelationChips() {
+    var host = document.querySelector('[data-rel-editor="1"]');
+    if (!host) { return; }
+    var hidden = host.querySelector('input[type="hidden"][name="relations"]');
+    var input = host.querySelector(".rel-person-input");
+    var chips = host.querySelector(".credit-people-chips");
+    var pool = host.querySelector(".people-suggest-list");
+    var box = host.querySelector(".credit-suggest");
+    if (!hidden || !input || !chips) { return; }
+
+    function names() {
+      var out = [];
+      Array.prototype.forEach.call(
+        chips.querySelectorAll(".credit-person-chip"), function (one) {
+          var name = String(one.getAttribute("data-name") || "").trim();
+          if (name && out.indexOf(name) === -1) { out.push(name); }
+        });
+      return out;
+    }
+
+    function write() {
+      hidden.value = names().join("\n");
+    }
+
+    function addChip(name) {
+      var value = String(name || "").trim();
+      if (!value) { return false; }
+      if (names().indexOf(value) !== -1) { return true; }
+      var chip = document.createElement("span");
+      chip.className = "credit-person-chip";
+      chip.setAttribute("data-name", value);
+      chip.textContent = value;
+      var del = document.createElement("button");
+      del.type = "button";
+      del.className = "credit-person-x";
+      del.setAttribute("data-rel-person-del", "1");
+      del.setAttribute("aria-label", "移除 " + value);
+      del.textContent = "×";
+      chip.appendChild(del);
+      chips.appendChild(chip);
+      return true;
+    }
+
+    function add(name) {
+      if (!addChip(name)) { return false; }
+      write();
+      return true;
+    }
+
+    /* ---- 候选框(懒建, 与词条那个 .credit-suggest 同款样式) ---- */
+    function boxOf() {
+      if (!box) {
+        var wrap = host.querySelector(".credit-people-box");
+        if (!wrap) { return null; }
+        box = document.createElement("div");
+        box.className = "credit-suggest";
+        box.style.display = "none";
+        wrap.appendChild(box);
+      }
+      return box;
+    }
+
+    function closeSuggest() {
+      var el = boxOf();
+      if (el) { el.style.display = "none"; el.textContent = ""; }
+    }
+
+    function renderSuggest() {
+      var el = boxOf();
+      if (!el) { return; }
+      var needle = String(input.value || "").trim().toLowerCase();
+      if (!needle || !pool) { closeSuggest(); return; }
+      var have = names().map(function (one) { return one.toLowerCase(); });
+      if (!window.__relArtistPool) {
+        window.__relArtistPool = Array.prototype.map.call(
+          pool.querySelectorAll(".person-suggest"), function (one) {
+            return {
+              name: one.getAttribute("data-name") || "",
+              eid: one.getAttribute("data-entity-id") || ""
+            };
+          });
+      }
+      var hits = window.__relArtistPool.filter(function (one) {
+        var name = one.name || "";
+        if (!name) { return false; }
+        if (have.indexOf(name.toLowerCase()) !== -1) { return false; }
+        return name.toLowerCase().indexOf(needle) !== -1
+          || (!!one.eid && one.eid === needle);
+      });
+      el.textContent = "";
+      if (!hits.length) { el.style.display = "none"; return; }
+      hits.slice(0, 20).forEach(function (item) {
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "credit-suggest-item";
+        btn.setAttribute("data-name", item.name);
+        btn.setAttribute("data-entity-id", item.eid);
+        btn.textContent = item.name;
+        el.appendChild(btn);
+      });
+      el.style.display = "block";
+    }
+
+    /* ---- 回车加入 ---- */
+    host.addEventListener("keydown", function (e) {
+      if (e.key !== "Enter" && e.keyCode !== 13) { return; }
+      if (!e.target || !e.target.classList
+          || !e.target.classList.contains("rel-person-input")) {
+        return;
+      }
+      e.preventDefault();
+      String(input.value || "").split(/[、,，]/).forEach(function (one) {
+        var name = one.trim();
+        if (name) { add(name); }
+      });
+      input.value = "";
+      closeSuggest();
+    });
+
+    /* ---- 输入时给候选 ---- */
+    host.addEventListener("input", function (e) {
+      if (!e.target || !e.target.classList
+          || !e.target.classList.contains("rel-person-input")) {
+        return;
+      }
+      renderSuggest();
+    });
+
+    /* ---- 点候选: 用 mousedown(focusout 会先把候选关掉) ---- */
+    host.addEventListener("mousedown", function (e) {
+      var btn = e.target && e.target.closest
+        ? e.target.closest(".credit-suggest-item") : null;
+      if (!btn) { return; }
+      e.preventDefault();
+      add(btn.getAttribute("data-name"));
+      input.value = "";
+      closeSuggest();
+      input.focus();
+    });
+
+    host.addEventListener("focusout", function (e) {
+      if (!e.target || !e.target.classList
+          || !e.target.classList.contains("rel-person-input")) {
+        return;
+      }
+      window.setTimeout(closeSuggest, 120);
+    });
+
+    /* ---- 点 × 删人 ---- */
+    host.addEventListener("click", function (e) {
+      var del = e.target && e.target.closest
+        ? e.target.closest("[data-rel-person-del]") : null;
+      if (!del) { return; }
+      e.preventDefault();
+      var chip = del.closest(".credit-person-chip");
+      if (chip && chip.parentNode) { chip.parentNode.removeChild(chip); }
+      write();
+    });
+
+    /* ---- 隐藏域被外部改写(恢复草稿 / infobox 填入)时重建 chip ---- */
+    host.addEventListener("change", function (e) {
+      if (!e.target || e.target.name !== "relations") { return; }
+      chips.textContent = "";
+      String(hidden.value || "").split(/[\r\n]+/).forEach(function (part) {
+        var name = part.trim();
+        if (name) { addChip(name); }
+      });
+      write();
+    });
+
+    write();
+  }
+
+  /* ==========================================================================
      编辑表单: 禁止回车直接提交
      用户在任意 input 里按 Enter 不该触发整页保存(很容易误操作);
      textarea(简介) 保留换行。要保存请点「保存」按钮或按 Ctrl/Cmd+Enter。
@@ -4063,6 +4246,7 @@
     setupNoEnterSubmit();
     setupPeopleChips();
     setupCreditPeople();
+    setupRelationChips();
     // setupCoverGallery();   // 同上: 由 cover-crop.js 接管
     settlePendingDraft();
     setupEditDraft();
