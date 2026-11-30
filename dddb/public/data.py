@@ -1510,6 +1510,9 @@ class PublicData:
                     "circles": sorted(e["circles"]),
                     "occupations": sorted(e["occupations"]),
                     "relations": sorted(e["co"]),
+                    # 用户 m22070: 详情页不再显示聚合结果, 但编辑页的候选池
+                    # 还要用它(「同专辑共同署名」的人最可能是他要选的)。
+                    "co_artists": sorted(e["co"]),
                     "avatar": e.get("avatar") or "",
                 })
             out.sort(key=lambda item: (-item["album_count"], item["name"]))
@@ -1601,18 +1604,28 @@ class PublicData:
                       "status": detail["status"]}
             rows = [legacy] if any(legacy.values()) else []
         detail["member_rows"] = rows
-        # 用户 m21835: 「人际关系」改成**手工编辑** —— 以前只有
-        # ``artists_all()`` 按同专辑共同署名自动聚合的那一份, 用户没法改,
-        # 也删不掉误配的人。现在 artists 表里存了 ``relations`` 就以它为准
-        # (哪怕是空列表, 表示「我就要它空着」), 只有完全没有这个键的老数据
-        # 才退回自动聚合, 免得一上线所有人的人际关系突然全空。
+        # 用户 m22070: 「人际关系仍存在自动关联」—— m21835 那版只在库里
+        # 有 ``relations`` 键时才用手填值, 没有就退回「同专辑共同署名」聚合,
+        # 于是老词条的详情页照旧挂着自动算出来的人, 用户既删不掉也没法改。
+        # 现在**只认手填**: 详情页显示的永远是 ``artists.relations`` 里存的
+        # 那份(没填过就是空), 聚合结果改名叫 ``relations_suggested``, 只给
+        # 编辑页的候选池用, 不参与显示。
         manual_relations = overlay.get("relations")
         if isinstance(manual_relations, (list, tuple)):
-            detail["relations_manual"] = [str(one) for one in manual_relations
-                                          if str(one).strip()]
-            detail["relations"] = list(detail["relations_manual"])
+            detail["relations_manual"] = [
+                str(one).strip() for one in manual_relations
+                if str(one).strip()
+            ]
         else:
             detail["relations_manual"] = []
+        detail["relations"] = list(detail["relations_manual"])
+        # 自动聚合出来的「同专辑共同署名」只当候选(编辑页联想用)。
+        # 顺序沿用 artists_all() 的排序, 去重后剔除已经手填过的人。
+        _picked = {one.lower() for one in detail["relations_manual"]}
+        detail["relations_suggested"] = [
+            one for one in (detail.get("co_artists") or ())
+            if str(one).strip() and str(one).strip().lower() not in _picked
+        ]
         # ``artists_all()`` 里 circles 是**字符串列表**, 而其它视图可能给
         # ``{"name", "href"}`` 字典 —— 两种都吃, 否则这里会
         # ``'str' object has no attribute 'get'`` 把整个艺人页打成 500。
