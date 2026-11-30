@@ -534,6 +534,14 @@
     var KEY = "dddb:edit-draft";
     /* 提交后"待确认"标记: 见 form 的 submit 监听与 settlePendingDraft() */
     var PENDING_KEY = KEY + ":pending";
+    /* 草稿结构版本。v1 的草稿是在「编辑页把 11 条词条压成 2 行」那版
+       页面上存下来的(用户 m22860 的 Chronostasis), 里面的 artists 与
+       credit_* 本身就是被污染的: 词条里的人被并进了 artists, 11 条词条
+       只剩 2 条。这类旧草稿恢复时必须**放弃**这几组字段, 只回填其它
+       文本字段, 否则一恢复就把脏数据又写回表单。 */
+    var DRAFT_VERSION = 2;
+    var STALE_SKIP = { artists: 1, credit_role: 1, credit_name: 1,
+                       credit_raw_role: 1 };
     var action = form.getAttribute("action") || "";
     var timer = null;
 
@@ -602,6 +610,9 @@
        否则草稿里第 3 条词条在页面上只有 2 行时无处可放(用户 m11689)。 */
     function applyDraft(saved, note) {
         var values = (saved && saved.values) || {};
+        /* 旧版草稿(m22860 之前)里 artists / credit_* 是脏的 —— 见
+           DRAFT_VERSION 的注释。这些字段一律不吃草稿, 保留服务端渲染的值。 */
+        var staleDraft = !saved || saved.version !== DRAFT_VERSION;
         var listOf = function (name) {
           var raw = values[name];
           if (raw === undefined || raw === null) { return []; }
@@ -681,8 +692,10 @@
           }
         };
 
-        fitPairRows("credit", Math.max(listOf("credit_role").length,
-                                      listOf("credit_name").length));
+        if (!staleDraft) {
+          fitPairRows("credit", Math.max(listOf("credit_role").length,
+                                         listOf("credit_name").length));
+        }
         fitPairRows("url", Math.max(listOf("url_key").length,
                                     listOf("url_value").length));
         // 曲目: track_disc 决定分碟, 每碟的行数按草稿里该碟的条数来
@@ -704,6 +717,7 @@
         }
 
         Object.keys(values).forEach(function (name) {
+          if (staleDraft && STALE_SKIP[name]) { return; }
           var list = listOf(name);
           var els = form.querySelectorAll('[name="' + name + '"]');
           Array.prototype.forEach.call(els, function (el, i) {
@@ -722,7 +736,8 @@
             el.dispatchEvent(new Event("change", { bubbles: true }));
           });
         });
-        bar.textContent = note || "草稿已恢复";
+        bar.textContent = (note || "草稿已恢复")
+          + (staleDraft ? "(旧版草稿: 词条与艺人沿用当前数据)" : "");
         applyExtra(saved.extra);
     }
 
@@ -812,7 +827,8 @@
       pushHistory(values, extra);
       try {
         window.localStorage.setItem(KEY, JSON.stringify({
-          action: action, at: Date.now(), values: values, extra: extra
+          action: action, at: Date.now(), version: DRAFT_VERSION,
+          values: values, extra: extra
         }));
         if (bar) {
           bar.textContent = "草稿已保存 " + new Date().toLocaleTimeString();
@@ -1125,8 +1141,12 @@
         chip.appendChild(bold);
         host.appendChild(chip);
       });
-      // artists 隐藏域 = 汇总里出现的**全部**人(词条 + 原有 artists)
-      if (artistsHidden) { artistsHidden.value = order.join("\n"); }
+      // artists 隐藏域 = **只有原 artists**, 不含词条里的人。
+      //   以前这里写的是 order(汇总全量), 于是「词条里的人」被当成
+      //   「这张碟的艺人」提交回去 —— 线上 Chronostasis 一次普通保存就把
+      //   10 个艺人变成 12 个, 还混进社团名被 `/` 劈出来的碎片。
+      //   词条与 artists 是两件事, 各存各的。
+      if (artistsHidden) { artistsHidden.value = base.join("\n"); }
     }
 
     /* 只造一个行内 chip, 不碰隐藏域(隐藏域已经是真相时用) */
