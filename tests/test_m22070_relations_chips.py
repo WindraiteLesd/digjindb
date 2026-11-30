@@ -103,7 +103,8 @@ class TestEditorIsChipBased(unittest.TestCase):
 
     def test_chip_editor_dedupes(self) -> None:
         html = T.relation_chips_editor(["甲", "甲", "乙"])
-        self.assertEqual(2, html.count('class="credit-person-chip"'))
+        # m22489: chip 多了 rel-chip 类, 只数基础类名
+        self.assertEqual(2, html.count("credit-person-chip"))
 
 
 class TestNoAutoRelations(unittest.TestCase):
@@ -136,8 +137,10 @@ class TestNoAutoRelations(unittest.TestCase):
         self.assertIn('overlay.get("relations")', src)
         self.assertIn('detail["relations_suggested"]', src)
         # 没有手填时 relations 必须是空, 不能再退回聚合
-        self.assertIn('detail["relations"] = list(detail["relations_manual"])',
+        # m22489: relations 是带标签的 dict 列表, 名字那份单独留 relations_manual
+        self.assertIn('detail["relations_manual"] = [one["name"]',
                       src)
+        self.assertIn('detail["relations"] = [dict(one)', src)
 
     def test_artists_all_exposes_co_artists(self) -> None:
         src = inspect.getsource(data_mod.PublicData.artists_all)
@@ -147,7 +150,9 @@ class TestNoAutoRelations(unittest.TestCase):
 class TestFormBackfillAndSave(unittest.TestCase):
     def test_form_backfills_relations(self) -> None:
         src = inspect.getsource(site_mod.PublicSite._entity_form_values)
-        self.assertIn('detail.get("relations")', src)
+        # m22489: 回填的是带标签的那一份 (relations_list), 编码成隐藏域文本
+        self.assertIn('detail.get("relations_list")', src)
+        self.assertIn("relmod.encode(", src)
 
     def test_edit_page_passes_relation_choices(self) -> None:
         src = inspect.getsource(site_mod.PublicSite._do_entity_edit_page) \
@@ -247,7 +252,8 @@ class TestLiveFlow(_SiteCase):
         self.assertIn(resp.status, (200, 303))
         self.site.data.invalidate()
         detail = self.site.data.artist_detail("甲")
-        self.assertEqual(["丙"], detail.get("relations"))
+        self.assertEqual(["丙"],
+                         [one["name"] for one in detail.get("relations") or []])
         status, page = self.get(self.artist_path())
         self.assertIn('href="/artist/%s"' % urllib.parse.quote("丙"), page)
         self.assertNotIn(
