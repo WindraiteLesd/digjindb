@@ -2795,6 +2795,24 @@ tr.track-item.is-open .track-toggle { transform: rotate(90deg); }
    2. 候选框绝对定位的锚点在 .credit-people-box 上, 卡片内边距下
       需要 min-width: 0, 否则长名字会把格子撑破。 */
 .edit-card-relations .credit-people-field { width: 100%; min-width: 0; }
+/* 用户 m22489: 关系的前置标签(友人 / 師弟 …)显示在名字**前面**,
+   chip 里要能一眼看出哪个是标签、哪个是人名。 */
+.rel-chip .rel-label {
+  font-size: 11px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(127, 127, 127, .22);
+  color: var(--text-dim, inherit);
+}
+/* 标签输入框比名字框窄一点 —— 名字才是主体。 */
+.edit-card-relations .rel-label-input { flex: 0 1 150px; min-width: 92px; }
+.tag.rel-tag { display: inline-flex; align-items: center; gap: 6px; }
+.tag .rel-label {
+  font-size: 11px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(127, 127, 127, .22);
+}
 .edit-card-relations .credit-people-box { min-height: 34px; }
 /* 新建页那张卡没有 .edit-card-profile, 但也得是一样的盒子 */
 .edit-card-relations .people-suggest-list { display: none; }
