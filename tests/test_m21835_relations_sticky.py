@@ -67,13 +67,15 @@ class TestRelationsAreManual(unittest.TestCase):
 
     def test_new_writes_relations(self) -> None:
         src = inspect.getsource(site_mod.PublicSite._do_new_entity)
-        self.assertIn('"relations": self._split_names(field("relations"))', src)
+        # m22489: 人际关系带前置标签, 存结构化 payload
+        self.assertIn("relmod.to_payload(", src)
+        self.assertIn('relmod.decode_form(field("relations"))', src)
 
     def test_form_backfills_relations(self) -> None:
         # m22070: 回填的必须是**详情页显示的那一份**, 而是不手填的原值 ——
         # 否则用户看到的和编辑框里的对不上。
         src = inspect.getsource(site_mod.PublicSite._entity_form_values)
-        self.assertIn('detail.get("relations")', src)
+        self.assertIn('detail.get("relations_list")', src)
 
     def test_no_stale_hint(self) -> None:
         tpl = (ROOT / "dddb/public/templates.py").read_text(encoding="utf-8")
