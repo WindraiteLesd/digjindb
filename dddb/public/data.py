@@ -44,6 +44,7 @@ from ..tagrules import is_useless_tag
 from ..models import activity_label as _activity_label
 from ..models import normalize_circle_state as _normalize_circle_state
 from .eventseries import display_name, parse_event_name
+from . import relations
 
 logger = logging.getLogger("dddb.public")
 
@@ -1610,15 +1611,11 @@ class PublicData:
         # 现在**只认手填**: 详情页显示的永远是 ``artists.relations`` 里存的
         # 那份(没填过就是空), 聚合结果改名叫 ``relations_suggested``, 只给
         # 编辑页的候选池用, 不参与显示。
-        manual_relations = overlay.get("relations")
-        if isinstance(manual_relations, (list, tuple)):
-            detail["relations_manual"] = [
-                str(one).strip() for one in manual_relations
-                if str(one).strip()
-            ]
-        else:
-            detail["relations_manual"] = []
-        detail["relations"] = list(detail["relations_manual"])
+        # 用户 m22489: 每条可以带一句「他是我什么人」, payload 里存
+        # ``{"label","name"}``; 老数据是纯名字, 解码时统一认。
+        detail["relations_list"] = relations.decode_payload(overlay.get("relations"))
+        detail["relations_manual"] = [one["name"] for one in detail["relations_list"]]
+        detail["relations"] = [dict(one) for one in detail["relations_list"]]
         # 自动聚合出来的「同专辑共同署名」只当候选(编辑页联想用)。
         # 顺序沿用 artists_all() 的排序, 去重后剔除已经手填过的人。
         _picked = {one.lower() for one in detail["relations_manual"]}
