@@ -57,6 +57,7 @@ from .eventseries import (label_from_vol, parse_event_name,
                             season_from_date, vol_from_label,
                             year_from_date)
 from . import auth
+from . import relations as relmod
 from . import templates as T
 
 #: 个人中心页面片段要拼 HTML, 复用模板层的转义/隐藏域工具
@@ -379,6 +380,8 @@ _ROUTE_MAP = {
     "event": "event",
     # 展会名 -> 日期(编辑页发售日自动匹配; 只读 JSON)
     "event-date": "event_date",
+    # 人际关系输入框的联想(按已输入的文字查艺人; 只读 JSON)
+    "relation-suggest": "relation_suggest",
     "tags": "tags",
     "tag": "tag",
     "stats": "stats",
@@ -450,6 +453,8 @@ _NO_VISIT_ROUTES = frozenset({
     "static", "cover", "photo", "logo", "avatar", "background",
     "event_logo", "event_series_logo", "event_series_poster",
     "pending_cover", "favicon", "robots", "sitemap", "captcha_svg",
+    # 编辑页打字时的联想请求(每次输入都发一条, 记进看板会把真正的访问淹掉)
+    "relation_suggest",
 })
 
 #: 索引页路由名 -> 实体路由名(``/circle/<x>`` 缺失时退化为 ``/circles``)
@@ -2501,6 +2506,14 @@ class PublicSite:
             import json as _json
             body = _json.dumps(payload, ensure_ascii=False).encode("utf-8")
             return Response.binary(body, "application/json; charset=utf-8")
+        if name == "relation_suggest":
+            # 用户 m22489: 「按输入内容出现备选」。编辑页只带 400 个候选
+            # (全库近 4000 个名字, 全渲成 <button> 会把页面撑到 428KB),
+            # 所以这 400 个里没命中时, 前端再拿已输入的文字来这里查。
+            return Response.binary(
+                self.relation_suggest_json(_first(params, "q")).encode("utf-8"),
+                "application/json; charset=utf-8")
+
         if name == "captcha_svg":
             svg = V.captcha_svg(_first(params, "id"))
             if not svg:                       # 过期/伪造 id
@@ -3580,6 +3593,29 @@ class PublicSite:
                                     "label": str(getattr(event, "name", "") or "")})
             except Exception as exc:            # noqa: BLE001
                 logger.debug("展会日期解析失败 %r: %s", name, exc)
+        return json.dumps(payload, ensure_ascii=False)
+
+    def relation_suggest_json(self, needle: str) -> str:
+        """``GET /relation-suggest?q=il`` -> JSON ``{ok, names}``.
+
+        用户 m22489:「人际关系按输入内容出现备选」。编辑页自带 400 个候选
+        (候选全渲进 HTML 太贵 —— 线上近 4000 个名字, 页面会涨到 428KB),
+        如果这 400 个里没命中, 前端就拿已输入的文字来问这里, 由服务端在
+        ``artists_all()`` 里做子串匹配。只读、只回名字, 不泄露别的东西。
+        """
+        text = str(needle or "").strip().lower()[:64]
+        payload: dict[str, Any] = {"ok": False, "names": []}
+        if not text:
+            return json.dumps(payload, ensure_ascii=False)
+        try:
+            names = [str(item.get("name") or "")
+                     for item in self.data.artists_all()
+                     if str(item.get("name") or "")]
+        except Exception as exc:            # noqa: BLE001 —— 读不到就当没候选
+            logger.debug("人际关系候选查询失败 %r: %s", needle, exc)
+            names = []
+        hits = [name for name in names if text in name.lower()][:20]
+        payload.update({"ok": True, "names": hits})
         return json.dumps(payload, ensure_ascii=False)
 
     def _do_account_layout(self, values: Mapping[str, Any],
@@ -6361,7 +6397,8 @@ class PublicSite:
                     # 用户 m20827: 成员档案是「可增删的多行」, 建的时候就写进去。
                     "member_rows": self._member_rows(values),
                     # 用户 m21835: 人际关系是手填的, 新建时就存下来。
-                    "relations": self._split_names(field("relations")),
+                    "relations": relmod.to_payload(
+                        relmod.decode_form(field("relations"))),
                     "links": [{"href": url, "text": label}
                               for label, url in
                               ([{"href": url, "text": label or url}
@@ -6510,7 +6547,7 @@ class PublicSite:
                 # 用户 m22070: 回填的必须是**详情页显示的那一份**, 否则
                 # 编辑页看着是空的、详情页却有人, 用户改不掉那头像下面的
                 # 「自动关联」(他报的「仍存在自动关联」就是这么来的)。
-                "relations": "\n".join(detail.get("relations") or []),
+                "relations": relmod.encode(detail.get("relations_list") or ()),
                 "nature": detail.get("nature") or "",
                 "status": detail.get("status") or "",
             }
@@ -6630,7 +6667,8 @@ class PublicSite:
                 # 用户 m22070: 人际关系改手填之后, 输入框仍要能联想。
                 # 先把「同专辑共同署名」的人放前面(以前这就是自动关联的那批,
                 # 现在只当候选, 点一下才会真的加上), 再补全库艺人。
-                _picked = {str(one) for one in (_detail.get("relations") or [])}
+                _picked = {str(one) for one in
+                           (_detail.get("relations_manual") or [])}
                 _relation_choices = [
                     name for name in (_detail.get("relations_suggested") or [])
                     if name not in _picked
@@ -6716,8 +6754,8 @@ class PublicSite:
                     "member_rows": (_rows or _legacy_rows),
                     # 用户 m21835: 人际关系改成手工填 —— 表单没这一步时
                     # (零脚本 / 老表单)不写这个键, 库里的旧值不动。
-                    **({"relations": self._split_names(
-                        text_field(values, "relations"))}
+                    **({"relations": relmod.to_payload(relmod.decode_form(
+                        text_field(values, "relations")))}
                        if "relations" in values else {}),
                     # 用户 m20229: 头像改成上传 —— 没传新图就保留原来的
                     "avatar": _new_avatar or str(
