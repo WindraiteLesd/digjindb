@@ -6507,9 +6507,10 @@ class PublicSite:
                 "member_type": detail.get("member_type") or "",
                 # 用户 m20827: 成员档案是行编辑, 多行要原样还回去。
                 "member_rows": detail.get("member_rows") or [],
-                # 用户 m21835: 人际关系改手填, 编辑页要能回填 ——
-                # 用 relations_manual(库里的), 不是自动聚合出来的那份。
-                "relations": "\n".join(detail.get("relations_manual") or []),
+                # 用户 m22070: 回填的必须是**详情页显示的那一份**, 否则
+                # 编辑页看着是空的、详情页却有人, 用户改不掉那头像下面的
+                # 「自动关联」(他报的「仍存在自动关联」就是这么来的)。
+                "relations": "\n".join(detail.get("relations") or []),
                 "nature": detail.get("nature") or "",
                 "status": detail.get("status") or "",
             }
@@ -6616,6 +6617,7 @@ class PublicSite:
         # 同名别名在艺人页会直接链过去。
         _occupations: list[str] = []
         _alias_choices: list[str] = []
+        _relation_choices: list[str] = []
         if kind == "artist":
             try:
                 _detail = self.data.artist_detail(name) or {}
@@ -6625,14 +6627,28 @@ class PublicSite:
                 _alias_choices = [str(item.get("name") or "")
                                   for item in self.data.artists_all()
                                   if str(item.get("name") or "")]
+                # 用户 m22070: 人际关系改手填之后, 输入框仍要能联想。
+                # 先把「同专辑共同署名」的人放前面(以前这就是自动关联的那批,
+                # 现在只当候选, 点一下才会真的加上), 再补全库艺人。
+                _picked = {str(one) for one in (_detail.get("relations") or [])}
+                _relation_choices = [
+                    name for name in (_detail.get("relations_suggested") or [])
+                    if name not in _picked
+                ]
+                for _name in _alias_choices:
+                    if len(_relation_choices) >= T.MAX_RELATION_CHOICES:
+                        break
+                    if _name not in _picked and _name not in _relation_choices:
+                        _relation_choices.append(_name)
             except Exception:            # noqa: BLE001 —— 读不到就不显示候选
-                _occupations, _alias_choices = [], []
+                _occupations, _alias_choices, _relation_choices = [], [], []
         return self._html(T.edit_profile_page(
             self.context(state, active="edit"), kind,
             values["name"] if values else name,
             values=values, notice=notice, back_url=back,
             series_options=series_options, has_logo=has_logo,
-            occupations=_occupations, alias_choices=_alias_choices),
+            occupations=_occupations, alias_choices=_alias_choices,
+            relation_choices=_relation_choices),
             cookies=cookies)
 
     def _do_entity_update(self, kind: str, name: str, values: Mapping[str, Any],
