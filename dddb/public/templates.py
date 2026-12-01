@@ -704,7 +704,7 @@ def layout(
 <!-- ?v=2: 图标换过, 但静态资源被 CF/浏览器缓存 1 天, 加版本号强制刷新 -->
 <link rel="icon" href="/static/favicon.svg?v=2" type="image/svg+xml">
 <!-- 唯一的脚本: 同源外链, 只做渐进增强(CSP 只给 script-src 'self') -->
-<script src="/static/public.js?v=82" defer></script>
+<script src="/static/public.js?v=83" defer></script>
 <script src="/static/cover-crop.js?v=9" defer></script>
 <script src="/static/infobox.js?v=12" defer></script>
 </head>
@@ -5564,7 +5564,7 @@ def edit_values_from_album(album: Any) -> dict[str, Any]:
     for group in credits_raw or []:
         if isinstance(group, Mapping):
             if group.get("names"):
-                name_text = "、".join(str(n) for n in group["names"] if n)
+                name_text = "\n".join(str(n) for n in group["names"] if n)
             else:
                 name_text = str(group.get("name") or group.get("who") or "")
             credits.append({
@@ -5574,7 +5574,7 @@ def edit_values_from_album(album: Any) -> dict[str, Any]:
         else:
             names = getattr(group, "names", None)
             if names:
-                name_text = "、".join(str(n) for n in names if n)
+                name_text = "\n".join(str(n) for n in names if n)
             else:
                 name_text = str(getattr(group, "name", "") or "")
             credits.append({
@@ -5604,8 +5604,10 @@ def edit_values_from_album(album: Any) -> dict[str, Any]:
           str(one) for one in (_attr(album, "circles", default=[]) or [])
           if str(one).strip())
       or str(_attr(album, "circle", default="") or ""),
-      "artists": "、".join(str(a) for a in (_attr(album, "artists",
-                                                 default=[]) or []) if a),
+      # 换行分隔: 名字本身可能带「、」(`ししおー、uhei、chill`), 用顿号拼
+      # 再被拆开会劈成两个人。
+      "artists": "\n".join(str(a) for a in (_attr(album, "artists",
+                                                  default=[]) or []) if a),
       "release_date": str(_attr(album, "date", "release_date", default="") or ""),
       "event": str(_attr(album, "event", default="") or ""),
       "catalog_no": str(_attr(album, "catalog_no", default="") or ""),
@@ -6440,7 +6442,11 @@ def edit_album_page(
     # 词条里的人名只用「、」与换行拆 —— **不能拿 `/` `,` 当分隔符**:
     #   `BlackY's BEATFLOOR Luminaria`、`Riku, Clion` 这类名字本身就带
     #   这些字符, 切开就变成两个假艺人, 再被并进 artists 就污染了整张碟。
-    _credit_split = re.compile(r"[、\r\n]+")
+    # 分隔符**只能是换行**。以前这里还认「、」, 而线上真有人名本身带顿号
+    # （`むすんで、ひらいて`、`ししおー、uhei、chill`、`放課後、第二音楽室で。`
+    # 等 6 条），编辑一次就被劈成两条词条, 与 `writeValues()` 写回的
+    # `join("、")` 正好互相踩。现在两边都只用换行。
+    _credit_split = re.compile(r"[\r\n]+")
     # **artists 隐藏域的基底 = 专辑自己的 artists, 一个不多一个不少。**
     # 以前这里还会把每条词条里的人名并进来 —— 后果是「词条里的人」被当成
     # 「这张碟的艺人」提交回去: 线上 Chronostasis 一次普通保存就把 10 个艺人
@@ -6530,7 +6536,7 @@ def edit_album_page(
         _role = str(row.get("role") or "")
         _names = [p.strip() for p in _credit_split.split(
             str(row.get("name") or "")) if p.strip()]
-        _label = "、".join(_names)
+        _label = "\n".join(_names)
         _chips = "".join(
             '<span class="credit-person-chip" data-name="{}">{}'
             '<button type="button" class="credit-person-x"'
