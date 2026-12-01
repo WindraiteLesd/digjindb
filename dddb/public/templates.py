@@ -704,7 +704,7 @@ def layout(
 <!-- ?v=2: 图标换过, 但静态资源被 CF/浏览器缓存 1 天, 加版本号强制刷新 -->
 <link rel="icon" href="/static/favicon.svg?v=2" type="image/svg+xml">
 <!-- 唯一的脚本: 同源外链, 只做渐进增强(CSP 只给 script-src 'self') -->
-<script src="/static/public.js?v=84" defer></script>
+<script src="/static/public.js?v=85" defer></script>
 <script src="/static/cover-crop.js?v=9" defer></script>
 <script src="/static/infobox.js?v=12" defer></script>
 </head>
@@ -5468,6 +5468,13 @@ def _format_duration_text(value: Any) -> str:
     return "{}:{:02d}".format(seconds // 60, seconds % 60)
 
 
+def _circle_text(item: Any) -> str:
+    """社团视图项 -> 名字. 视图给 dict(``{"name","href"}``), 旧调用给字符串."""
+    if isinstance(item, Mapping):
+        return str(item.get("name") or "").strip()
+    return str(item or "").strip()
+
+
 def edit_values_from_album(album: Any) -> dict[str, Any]:
     """详情视图 / Album 对象 -> 编辑表单的初值(纯函数, 便于单测).
 
@@ -5600,9 +5607,12 @@ def edit_values_from_album(album: Any) -> dict[str, Any]:
                                   default="") or ""),
       "title_romaji": str(_attr(album, "romaji", "title_romaji", default="") or ""),
       # 用户 m20229: 绑定控件按行显示多个社团; 只有一个时也照常显示一行。
+      # 视图里的 circles 是 [{"name","href"}] 而不是字符串列表 —— 直接 str()
+      # 会把整个 dict 拼进去, 编辑页就显示成 `{'name': ..., 'href': ...}`
+      # (用户 m24002 截图里的那两行)。字符串列表的形状也要认, 老调用方还在用。
       "circle": "\n".join(
-          str(one) for one in (_attr(album, "circles", default=[]) or [])
-          if str(one).strip())
+          _circle_text(one) for one in (_attr(album, "circles", default=[]) or [])
+          if _circle_text(one))
       or str(_attr(album, "circle", default="") or ""),
       # 换行分隔: 名字本身可能带「、」(`ししおー、uhei、chill`), 用顿号拼
       # 再被拆开会劈成两个人。
