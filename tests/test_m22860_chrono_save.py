@@ -98,7 +98,12 @@ class TestTemplatesDoNotLeakCreditsIntoArtists(unittest.TestCase):
         pattern = m.group(1)
         self.assertNotIn("/", pattern, "不能再拿 / 切人名")
         self.assertNotIn(",", pattern, "不能再拿半角逗号切人名")
-        self.assertIn("、", pattern, "顿号仍是合法分隔符")
+        # 顿号也**不能**再当分隔符: 线上 5893 条词条里有 6 条人名本身带
+        # 「、」(`むすんで、ひらいて`、`ししおー、uhei、chill`、
+        # `放課後、第二音楽室で。` 等), 按顿号切会把一个名字劈成两条词条。
+        # 现在只有真正的换行才是分隔符。
+        self.assertNotIn("、", pattern, "顿号是人名的一部分, 不能当分隔符")
+        self.assertIn("\\n", pattern, "换行是唯一的分隔符")
 
     def test_artists_hidden_has_only_album_artists(self) -> None:
         album = {
