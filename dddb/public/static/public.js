@@ -1104,6 +1104,29 @@ function setupCreditPeople() {
       host.setAttribute("data-artists", keep.join("\n"));
     }
 
+    /* 这个人还有别的词条行吗 —— 有就说明他确实参与, 只是这一行不该留 */
+    function stillCredited(name) {
+      var found = false;
+      Array.prototype.forEach.call(
+        card.querySelectorAll(".credit-row"), function (row) {
+          if (found) { return; }
+          if (valuesOf(row).indexOf(name) !== -1) { found = true; }
+        });
+      return found;
+    }
+
+    /* 词条里已经查无此人时才从基础名单摘掉.
+       直接无条件删会误伤: 一个人既在 artists 里、又有两条不同职责的词条,
+       删其中一条就把他整条艺人身份抹了(数据丢失, 比"删不掉"更糟)。
+       反过来, 只在 artists 里、词条里根本没有的人(线上 Chronostasis 的
+       黒魔 就是这种)本来就没有删除入口, 用户删的是他唯一那条词条 ——
+       删完就没有任何词条引用了, 这里才会真正摘掉。
+       用户 m23834: 「这张专辑里没有黑魔参与, 我在下面删除了但是预览里仍在显示」。 */
+    function dropIfUncredited(name) {
+      if (!name || stillCredited(name)) { return; }
+      dropFromBase(name);
+    }
+
     /* 重建上方只读汇总: 与详情页同源算法
          - 先放原 artists(职责空 -> 显示「艺人」)
          - 再遍历词条补职责, 同一人只有一条
@@ -1234,9 +1257,9 @@ function setupCreditPeople() {
       /* 基础名单(data-artists)也要把这个人踢掉 —— 它是 infobox 填入时
          写进去的, rebuildSummary 每次都从它起头, 不删就等于删了个寂寞
          (用户 m12610: 删除后仍然出现在预览中)。
-         同一个人若还在别的词条行, 下面 rebuildSummary 的补人循环会把它
-         加回来, 所以这里无条件删是安全的。 */
-      if (gone) { dropFromBase(gone); }
+         走 dropIfUncredited: 别的词条行还提到他时不能删, 否则一次误删
+         会把整条艺人身份抹掉。 */
+      if (gone) { dropIfUncredited(gone); }
       rebuildSummary();
     });
 
@@ -1268,9 +1291,21 @@ function setupCreditPeople() {
     card.addEventListener("click", function (e) {
       var t = e.target;
       if (!t || !t.closest) { return; }
+      // 删整行(✕)时, 这一行里的人也要考虑从基础名单里摘掉 —— 只调
+      // rebuildSummary 是不够的: 那个人还在 data-artists 里, 重建后又会
+      // 以「艺人」身份出现在上方只读汇总里, 看起来像根本没删掉
+      // (用户 m23834: 「下面删除了但预览里仍在显示」)。
+      // 行是 setupPairRows(document 上的委托) 删的, 这里还读得到 chip,
+      // 但**判断"还有没有别的词条"必须等行真的消失之后**, 所以推迟到
+      // 下一轮事件循环。
+      var delRow = t.closest("[data-pair-del]")
+        ? t.closest(".credit-row") : null;
+      var dropped = delRow ? valuesOf(delRow) : [];
       if (t.closest("[data-pair-del]") || t.closest("[data-pair-add]")) {
-        // 交给页面的行增删逻辑处理完再刷新
-        window.setTimeout(rebuildSummary, 0);
+        window.setTimeout(function () {
+          dropped.forEach(dropIfUncredited);
+          rebuildSummary();
+        }, 0);
         window.setTimeout(rebuildSummary, 60);
       }
     });
