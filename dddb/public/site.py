@@ -915,8 +915,8 @@ def split_list(value: str) -> list[str]:
     return out
 
 
-def split_people(value: str, *, newline_only: bool = False) -> list[str]:
-    """人员名单拆分: **只认换行与「、」**.
+def split_people(value: str, *, known: Any = None) -> list[str]:
+    """人员名单拆分: **以换行为准**, 顿号只作旧数据兜底.
 
     与 :func:`split_list` 的区别是**不拿 `,` `/` `;` 当分隔符** ——
     ``BlackY's BEATFLOOR Luminaria``、``Riku, Clion`` 这类名字本身就带这些
@@ -924,12 +924,25 @@ def split_people(value: str, *, newline_only: bool = False) -> list[str]:
     这些人还会被并进专辑 artists(线上 Chronostasis 事故: 10 个艺人保存一次
     变 12 个, 其中 3 个是词条名被 `/` 劈出来的碎片)。
 
-    **有换行就只按换行拆** —— 换行是编辑页给 ``artists`` 隐藏域用的分隔符,
-    多行说明每行就是一个完整名字(可能本身带「、」), 再拿「、」切就切坏了。
-    没有换行时退回按「、」拆, 兼容旧数据里 ``A、B`` 这种单行写法。
+    **顿号只在「整串不是一个已知名字」时才当分隔符** —— 线上 5893 条词条里
+    有 6 条人名本身带顿号(``むすんで、ひらいて``、``ししおー、uhei、chill``、
+    ``放課後、第二音楽室で。`` 等), 无脑按顿号切会把一个名字劈成两条。
+    传 ``known`` (已知名字集合) 时先整串匹配, 命中就原样返回。
+
+    编辑页现在**只用换行**拼人员(见 ``templates._credit_row``), 所以正常的
+    往返永远走第 1 条分支; 顿号分支只服务旧表单 / 手工构造的请求。
     """
     text = str(value or "")
-    parts = text.splitlines() if "\n" in text else re.split(r"[、]+", text)
+    parts = text.splitlines() if "\n" in text else [text]
+    if len(parts) == 1 and known is not None:
+        whole = parts[0].strip()
+        try:
+            if whole and whole in known:
+                return [whole]
+        except TypeError:      # known 不是可哈希容器时直接忽略
+            pass
+    if len(parts) == 1 and "、" in parts[0]:
+        parts = re.split(r"[、]+", parts[0])
     out: list[str] = []
     for part in parts:
         one = part.strip()
@@ -1085,6 +1098,29 @@ def parse_album_form(
     """
     errors: dict[str, str] = {}
 
+    # 当前专辑里已有的完整名字 —— 给 :func:`split_people` 判断「整串就是一个
+    # 人名」用。线上真有人名本身带顿号(`むすんで、ひらいて`、`放課後、第二音楽室で。`
+    # 等 6 条), 只有整串命中这份名单才不会被劈成两条。
+    _known_names: set[str] = set()
+    if isinstance(current, Mapping):
+        for _one in (current.get("artists") or ()):
+            if str(_one).strip():
+                _known_names.add(str(_one).strip())
+        for _cred in (current.get("credits") or ()):
+            if not isinstance(_cred, Mapping):
+                continue
+            # 原始 payload 是 ``{"role","name"}``; 而编辑页给的是
+            # ``make_view()`` 视图, 那里同一个职责已经被 ``group_credits()``
+            # 合并成 ``{"role","label","names","count"}`` —— 两种都要认,
+            # 否则带顿号的完整人名根本进不了名单。
+            _one = str(_cred.get("name") or "").strip()
+            if _one:
+                _known_names.add(_one)
+            for _sub in (_cred.get("names") or ()):
+                _text = str(_sub).strip()
+                if _text:
+                    _known_names.add(_text)
+
     title_original = text_field(values, "title_original")
     title = text_field(values, "title") or title_original
     # **必填的是标题**: title 为空时回退用 title_original(兼容旧表单/旧数据)。
@@ -1139,7 +1175,7 @@ def parse_album_form(
         if _keep_extra and not original and not alias:
             original, alias = _late.get((role, name), ("", ""))
         raw_role = _opt(raw_roles, position)
-        for one in split_people(name):
+        for one in split_people(name, known=_known_names):
             item: dict[str, Any] = {"role": role or "artist", "name": one}
             if original:
                 item["original"] = original
@@ -1254,7 +1290,7 @@ def parse_album_form(
         "circle": _dedup_circles[0] if _dedup_circles else "",
         "circles": _dedup_circles,
         "artists": split_people(text_field(values, "artists"),
-                                   newline_only=True),
+                                known=_known_names),
         "release_date": release_date,
         "event": _ev,  # (resale) 已归入标签, 见下方 _ev/_tags 计算
         "catalog_no": text_field(values, "catalog_no"),
