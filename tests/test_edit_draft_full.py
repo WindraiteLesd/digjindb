@@ -199,7 +199,9 @@ class TestCreditNameChangeRebuildsChips(unittest.TestCase):
 
     def test_rebuilds_after_external_write(self) -> None:
         self.assertIn("rebuildSummary()", self.body)
-        self.assertIn("split(/[\\n、]+/)", self.body)
+        # 换隐藏域的人名走 splitPeopleText(): 以换行为主, 顿号只作旧数据
+        # 兜底 —— 线上真有人名本身带「、」, 无脑切会劈成两个人。
+        self.assertIn("splitPeopleText(t.value)", self.body)
 
 
 class TestVersionBumped(unittest.TestCase):
