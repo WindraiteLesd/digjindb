@@ -154,9 +154,8 @@
     function readHidden() {
       if (!hidden) { return; }
       var wanted = [];
-      (hidden.value || "").split(/[\n、]+/).forEach(function (part) {
-        var one = part.trim();
-        if (one && wanted.indexOf(one) === -1) { wanted.push(one); }
+      splitPeopleText(hidden.value).forEach(function (one) {
+        if (wanted.indexOf(one) === -1) { wanted.push(one); }
       });
       var existing = {};
       Array.prototype.forEach.call(
@@ -1030,7 +1029,29 @@
      * 同时在上方生成「职责 · 人名」按钮(详情页最终显示效果)
      * 输入时仍给库内艺人候选(点选也行, 但不是必须)
      ========================================================================== */
-  function setupCreditPeople() {
+  /**
+ * 读一个「人名列表」文本域: **以换行为主**, 顿号只作旧数据兜底.
+ *
+ * 线上真有人名本身带顿号(`むすんで、ひらいて`、`ししおー、uhei、chill`、
+ * `放課後、第二音楽室で。` 等 6 条), 无脑按顿号切会把一个名字拆成两个人。
+ * 所以只有**单行**且带顿号时才退回按顿号切, 多行一律每行一个名字。
+ */
+function splitPeopleText(text) {
+  var raw = String(text == null ? "" : text);
+  var lines = raw.indexOf("\n") !== -1 ? raw.split(/\r?\n/) : [raw];
+  var out = [];
+  for (var i = 0; i < lines.length; i++) {
+    var line = lines[i];
+    var bits = (lines.length === 1 && line.indexOf("、") !== -1) ? line.split("、") : [line];
+    for (var j = 0; j < bits.length; j++) {
+      var one = String(bits[j] || "").trim();
+      if (one && out.indexOf(one) === -1) { out.push(one); }
+    }
+  }
+  return out;
+}
+
+function setupCreditPeople() {
     /* 词条行是**唯一**的人员编辑入口(用户要求 m11474)。
        上方那排 chip 只是"下方词条合并后的效果" —— 每次词条变动都重建它,
        所以上下永远同步, 而上方不能添加/删除任何人。
@@ -1071,15 +1092,15 @@
     function writeValues(row) {
       var list = valuesOf(row);
       var hidden = row.querySelector('input[name="credit_name"]');
-      if (hidden) { hidden.value = list.join("、"); }
+      // 换行分隔, **不用顿号** —— 线上真有人名本身带「、」(`むすんで、ひらいて`
+      // 等 6 条), 用顿号拼会被服务端再拆成两个人。
+      if (hidden) { hidden.value = list.join("\n"); }
     }
 
     /* 从基础名单里摘掉一个人(只改属性, 不动已渲染的 chip) */
     function dropFromBase(name) {
-      var keep = (host.getAttribute("data-artists") || "")
-        .split(/[\n、]+/)
-        .map(function (one) { return one.trim(); })
-        .filter(function (one) { return !!one && one !== name; });
+      var keep = splitPeopleText(host.getAttribute("data-artists"))
+        .filter(function (one) { return one !== name; });
       host.setAttribute("data-artists", keep.join("\n"));
     }
 
@@ -1089,10 +1110,7 @@
          (服务端已按同规则渲染, 这里只做前端即时同步)
     */
     function rebuildSummary() {
-      var base = (host.getAttribute("data-artists") || "")
-        .split(/[\n、]+/)
-        .map(function (one) { return one.trim(); })
-        .filter(function (one) { return !!one; });
+      var base = splitPeopleText(host.getAttribute("data-artists"));
       var order = base.slice();
       var roles = {};
       Array.prototype.forEach.call(
@@ -1240,9 +1258,8 @@
       var box = row ? row.querySelector(".credit-people-chips") : null;
       if (!box) { return; }
       box.textContent = "";
-      String(t.value || "").split(/[\n、]+/).forEach(function (part) {
-        var name = part.trim();
-        if (name) { addChipOnly(row, name); }
+      splitPeopleText(t.value).forEach(function (name) {
+        addChipOnly(row, name);
       });
       rebuildSummary();
     });
@@ -2002,9 +2019,8 @@
       // 初始值: 换行或"、"都拆开(兼容旧数据)
       function readHidden() {
         items = [];
-        (hidden.value || "").split(/[\n、]+/).forEach(function (part) {
-          var value = part.trim();
-          if (value && items.indexOf(value) === -1) { items.push(value); }
+        splitPeopleText(hidden.value).forEach(function (value) {
+          if (items.indexOf(value) === -1) { items.push(value); }
         });
       }
       readHidden();
