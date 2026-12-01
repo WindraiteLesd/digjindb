@@ -156,7 +156,10 @@ class TestCreditPeopleJs(unittest.TestCase):
         idx = block.find("[data-credit-person-del]")
         self.assertGreater(idx, 0)
         after = block[idx:idx + 900]
-        self.assertIn("dropFromBase(gone)", after)
+        # m23834: 改走 dropIfUncredited —— 先确认没有别的词条还提到他,
+        # 否则「删一条词条」会把整条艺人身份也抹掉。
+        self.assertIn("dropIfUncredited(gone)", after)
+        self.assertIn("dropFromBase(", block)
         self.assertIn("rebuildSummary()", after)
 
 
