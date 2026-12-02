@@ -1590,13 +1590,15 @@ def album_detail_page(
     # 「关注」只对单个社团有意义, 多社团时按钮该跟哪个社团说不清。
     if len(_circle_links) > 1:
         _circle_follow = ""
+    # 用 <div> 不用 <p>: _circle_follow 里是 <form>, 而 <p> 不能包含 <form>
+    # (浏览器会强制闭合 <p>, 关注按钮就掉到段落外面去了)。
     circle_line = (
-        '<p class="detail-circle"><span class="circle-label">社团</span>'
+        '<div class="detail-circle"><span class="circle-label">社团</span>'
         + " / ".join(
             '<a class="circle-link" href="{}">{}</a>'.format(
                 esc(item.get("href") or "#"), esc(str(item.get("name") or "")))
             for item in _circle_links)
-        + _circle_follow + "</p>"
+        + _circle_follow + "</div>"
         if _circle_links else ""
     )
 
@@ -3385,7 +3387,8 @@ def edit_profile_page(
                 # 否则「字段齐全」的约定就破了(测试也按这个查)。
                 rows_html.append(
                     '<label class="field auth-field"><span><span class="req"'
-                    ' aria-hidden="true">*</span>会次名</span>'
+                    ' aria-hidden="true">*</span>'
+                    + ("标签名" if kind == "tag" else "会次名") + '</span>'
                     f'<input type="text" name="name" value="{esc(str(values.get("name") or name))}"'
                     " readonly></label>")
                 continue
@@ -4047,11 +4050,14 @@ def _security_section(ctx: SiteContext, user: Mapping[str, Any],
         + ("（已验证）" if verified else "（未验证）") + "</p>"
         if address else ""
     )
-    code_form = (
-        '<form class="inline-form" method="post" action="/account/security-code">'
-        + _hidden("csrf_token", ctx.csrf_token)
-        + '<input type="hidden" name="purpose" value="{purpose}">'
-        '<button class="btn-ghost btn-xs" type="submit">发送验证码</button></form>'
+    # **不能**在这里生成 <form>: 它要塞进下面的修改密码 / 注销弹窗, 而那两个
+    # 弹窗本身就是 <form> —— HTML 不允许 form 嵌套, 浏览器会把内层表单整个
+    # 丢弃, 「发送验证码」于是变成外层「修改密码」的提交键, 改密码与注销都
+    # 用不了。改成只出一个用 form 属性关联外部表单的按钮(外部表单见
+    # 下面的 code_forms), 按钮本身不在任何 <form> 里。
+    code_button = (
+        '<button class="btn-ghost btn-xs" type="submit"'
+        ' form="code-form-{purpose}">发送验证码</button>'
     )
     password_dialog = (
         '<dialog class="app-dialog" id="dlg-password" aria-labelledby="dlg-password-title">'
@@ -4060,7 +4066,7 @@ def _security_section(ctx: SiteContext, user: Mapping[str, Any],
         + '<h2 class="dialog-title" id="dlg-password-title">修改密码</h2>'
         '<label class="field auth-field"><span>邮箱验证码</span>'
         '<input type="text" name="code" maxlength="6" required>'
-        f'</label><div class="dialog-row">{code_form.format(purpose="password_change")}</div>'
+        f'</label><div class="dialog-row">{code_button.format(purpose="password_change")}</div>'
         '<label class="field auth-field"><span>新密码</span>'
         '<input type="password" name="new_password" required autocomplete="new-password"></label>'
         '<label class="field auth-field"><span>确认新密码</span>'
@@ -4076,17 +4082,27 @@ def _security_section(ctx: SiteContext, user: Mapping[str, Any],
         + '<h2 class="dialog-title" id="dlg-delete-title">注销账号</h2>'
         '<label class="field auth-field"><span>邮箱验证码</span>'
         '<input type="text" name="code" maxlength="6" required>'
-        f'</label><div class="dialog-row">{code_form.format(purpose="account_delete")}</div>'
+        f'</label><div class="dialog-row">{code_button.format(purpose="account_delete")}</div>'
         '<label class="field auth-field"><span>输入「注销账号」确认</span>'
         '<input type="text" name="confirm" required placeholder="注销账号"></label>'
         '<div class="field-actions"><button type="submit">注销账号</button>'
         '<button type="button" class="btn-ghost" data-dialog-close>取消</button></div>'
         "</form></dialog>"
     )
+    # 两个发码表单: 必须在弹窗之外(HTML 不允许嵌套 form)。按钮通过
+    # form="code-form-<purpose>" 关联到这里, 点它提交的是这张表单。
+    code_forms = "".join(
+        '<form id="code-form-{}" method="post" action="/account/security-code">'.format(esc(purpose))
+        + _hidden("csrf_token", ctx.csrf_token)
+        + '<input type="hidden" name="purpose" value="{}">'.format(esc(purpose))
+        + "</form>"
+        for purpose in ("password_change", "account_delete")
+    )
     return (
         '<section class="panel account-section" id="security">'
         f'<h2 class="section-title">{i18n.translate("section.security", ctx.lang)}</h2>'
         + email_line
+        + code_forms
         + '<div class="security-actions">'
         '<button type="button" class="btn" data-dialog-open="dlg-password">修改密码</button>'
         '<button type="button" class="btn-ghost" data-dialog-open="dlg-delete">注销账号</button>'
@@ -6248,7 +6264,7 @@ def edit_album_page(
               extra_class: str = "") -> str:
         cls = "edit-card" + ((" " + extra_class) if extra_class else "")
         return (
-            f'<section class="{cls}" data-card="{name}">'
+            f'<section class="{cls}" data-card="{esc(name)}">'
             f'<div class="edit-card-head">'
             f'<h2 class="section-title">{title}</h2>'
             f'</div><div class="edit-card-body">{inner}</div></section>'
