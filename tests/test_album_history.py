@@ -93,7 +93,9 @@ class TestHistoryTemplate(unittest.TestCase):
         self.assertEqual(S.parse_route("/album/k1/history")["name"], "album_history")
         self.assertEqual(S.parse_route("/album/k1/history")["arg"], "k1")
         self.assertEqual(S.parse_route("/album/revert")["name"], "album_revert")
-        self.assertIn("album_revert", S._MEMBER_WRITE_ROUTES)
+        # 还原整版会把标题/曲目/词条全部换掉, 属于编辑者操作 —— 它**不在**
+        # 普通成员的写路由集合里, 由 _do_album_revert 自己查 can_edit()。
+        self.assertNotIn("album_revert", S._MEMBER_WRITE_ROUTES)
 
 
 if __name__ == "__main__":
