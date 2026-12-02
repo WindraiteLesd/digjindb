@@ -147,7 +147,11 @@ _MEMBER_WRITE_ROUTES = frozenset({
     "messages", "messages_send", "notifications_read", "feedback",
     "favorites_toggle", "follows_toggle",
     "account_privacy", "account_profile", "account_avatar",
-    "album_delete", "album_comment", "comment_delete", "comment_report", "album_revert",
+    # 外观浮层渲染在**每一页**上, 普通登录用户也能用 —— 漏在这里会 403。
+    "account_background", "account_layout",
+    "album_delete", "album_comment", "comment_delete", "comment_report",
+    # 注意: ``album_revert`` **不在**这里 —— 还原历史版本是编辑者操作,
+    # 放进「登录即可」曾让 viewer 能回滚任意专辑。
     "account_password", "account_delete", "account_security_code", "comment_like",
     "artist_comment", "circle_comment", "new_entity",
     "artist_edit", "circle_edit", "event_edit", "tag_edit",
@@ -268,6 +272,22 @@ def _cover_stem(key: Any) -> str:
     text = str(key or "")
     if not text:
         return "cover"
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()[:16]
+
+
+def _image_stem(key: Any, fallback: str = "image") -> str:
+    """任意实体名 -> 图片文件名主干(**稳定且唯一**).
+
+    与 :func:`_cover_stem` 同一个理由, 只是覆盖会次图 / 系列图: 早先用
+    ``re.sub(r"[^A-Za-z0-9._-]+", "-", name)[:80]`` 生成, 于是
+    ``M3-2026春`` 与 ``M3-2026秋`` 都是 ``M3-2026-.png``, 中日文名更是
+    全部塌缩成 ``-.png`` —— 后传的图直接盖掉先传的。
+    """
+    import hashlib
+
+    text = str(key or "")
+    if not text:
+        return fallback
     return hashlib.sha1(text.encode("utf-8")).hexdigest()[:16]
 
 
@@ -726,6 +746,21 @@ def _xml_escape(text: str) -> str:
 
 
 
+def _strip_part_tail(payload: bytes) -> bytes:
+    """去掉 multipart 分段末尾的 ``\r\n``.
+
+    **不能用 ``rstrip(b"\\r\\n-")``** —— ``rstrip`` 是字符集合语义, 会把
+    结尾处所有 ``0x2D``(``-``)、``0x0D``、``0x0A`` 全部剥掉。实测字段值
+    ``b"XYZ-"`` 会变成 ``"XYZ"``(品番尾部的连字符被吞), 图片字节尾部命中
+    这些值时还会把 PNG/WebP 的 IEND 尾截坏。
+    """
+    if payload.endswith(b"\r\n"):
+        return payload[:-2]
+    if payload.endswith(b"\n"):
+        return payload[:-1]
+    return payload
+
+
 def parse_form_field(headers: Mapping[str, Any], body: bytes, field: str) -> str:
     """从 ``multipart/form-data`` 里取一个**普通文本字段**的值(头像表单的 csrf 用)."""
     ctype = str(headers.get("content-type") or headers.get("Content-Type") or "")
@@ -741,7 +776,7 @@ def parse_form_field(headers: Mapping[str, Any], body: bytes, field: str) -> str
         head, _, payload = part.partition(b"\r\n\r\n")
         if b"filename=" in head:                 # 文件字段, 跳过
             continue
-        return payload.rstrip(b"\r\n-").decode("utf-8", "replace").strip()
+        return _strip_part_tail(payload).decode("utf-8", "replace").strip()
     return ""
 
 
@@ -764,7 +799,7 @@ def parse_upload(headers: Mapping[str, Any], body: bytes,
         file_type = re.search(rb"Content-Type:\s*([^\r\n]+)", head, re.I)
         if file_type is None:
             continue
-        blob = payload.rstrip(b"\r\n-")
+        blob = _strip_part_tail(payload)
         if not blob:
             continue
         return blob, file_type.group(1).decode("ascii", "replace").strip()
@@ -1206,7 +1241,14 @@ def parse_album_form(
                 "外链地址必须是 http/https（也可以粘贴 <iframe> 嵌入代码）: "
                 f"{url[:60]}")
             continue
-        name = key or f"link{len(urls) + 1}"
+        name = key
+        if not name:
+            # len(urls)+1 只看已写入条数, 会和用户手填的名字撞车
+            # (第 2 行填 "link1"、第 1 行留空 -> 第 1 条被覆盖掉)。
+            number = len(urls) + 1
+            while f"link{number}" in urls:
+                number += 1
+            name = f"link{number}"
         urls[name] = url
 
     # 曲目: track_disc / track_index / track_title / track_artists / track_duration 五列对齐
@@ -1390,11 +1432,18 @@ def form_display_values(values: Mapping[str, Sequence[str]]) -> dict[str, Any]:
     names = many_fields(values, "credit_name")
     keys = many_fields(values, "url_key")
     urls_in = many_fields(values, "url_value")
+    # 曲目行的**全部**字段都要回显 —— 以前只收 4 个, 校验失败一次回来
+    # 就丢 disc/subtitle/title_zh/lang/genre: 多碟被压成 1 碟、四类字段清空。
     tracks_in = {
         "index": many_fields(values, "track_index"),
         "title": many_fields(values, "track_title"),
         "artists": many_fields(values, "track_artists"),
         "duration": many_fields(values, "track_duration"),
+        "disc": many_fields(values, "track_disc"),
+        "subtitle": many_fields(values, "track_subtitle"),
+        "title_zh": many_fields(values, "track_title_zh"),
+        "lang": many_fields(values, "track_lang"),
+        "genre": many_fields(values, "track_genre"),
     }
 
     def pairs(left: Sequence[str], right: Sequence[str], key_a: str, key_b: str) -> list[dict[str, Any]]:
@@ -3599,6 +3648,11 @@ class PublicSite:
     def _do_album_revert(self, values: Mapping[str, Any], state: auth.AuthState,
                          cookies: list[str]) -> Response:
         """POST /album/revert: 还原整版或单个字段(仅编辑者)."""
+        # 文档写「仅编辑者」, 但这条路由原先在 _MEMBER_WRITE_ROUTES 里,
+        # 只要求登录 —— viewer 能 POST 任意 revision_id 回滚任意专辑。
+        if not self.can_edit(state):
+            return self._html(self.forbidden(state, "只有编辑者可以还原历史版本。"),
+                              status=403, cookies=cookies)
         uid = self._member_uid(state)
         me = state.username if hasattr(state, "username") else ""
         rev_id = text_field(values, "revision_id")
@@ -3716,7 +3770,9 @@ class PublicSite:
         if not ok:
             return self._html(self.forbidden(state, "保存布局失败。"),
                               status=500, cookies=cookies)
-        return self._html(self.account_page(state, notice="布局偏好已保存。"),
+        return self._html(self.page_account(
+            state, self.users.get_by_id(self._member_uid(state)) or {},
+            notice="布局偏好已保存。"),
                           cookies=cookies)
 
     def _save_album_cover_file(self, key: str,
@@ -3877,8 +3933,8 @@ class PublicSite:
                 return self._html(
                     self.forbidden(state, "照片已达上限或重复。"),
                     status=400, cookies=cookies)
-            store.execute("UPDATE albums SET payload = ? WHERE key = ?",
-                          (json.dumps(new_payload, ensure_ascii=False), key))
+            store.execute("UPDATE albums SET payload = ?, updated_at = ? WHERE key = ?",
+                          (json.dumps(new_payload, ensure_ascii=False), time.time(), key))
         finally:
             store.close()
         try:
@@ -3914,8 +3970,8 @@ class PublicSite:
             if row is None:
                 return self._plain_404()
             new_payload, removed = remove_photo(row["payload"], url)
-            store.execute("UPDATE albums SET payload = ? WHERE key = ?",
-                          (json.dumps(new_payload, ensure_ascii=False), key))
+            store.execute("UPDATE albums SET payload = ?, updated_at = ? WHERE key = ?",
+                          (json.dumps(new_payload, ensure_ascii=False), time.time(), key))
         finally:
             store.close()
         if removed:
@@ -3954,9 +4010,9 @@ class PublicSite:
                 return self._plain_404()
             new_payload, hit = set_photo_note(row["payload"], url, note)
             if hit:
-                store.execute("UPDATE albums SET payload = ? WHERE key = ?",
+                store.execute("UPDATE albums SET payload = ?, updated_at = ? WHERE key = ?",
                               (json.dumps(new_payload, ensure_ascii=False),
-                               key))
+                               time.time(), key))
         finally:
             store.close()
         try:
@@ -4233,8 +4289,8 @@ class PublicSite:
                  headers: Mapping[str, Any] | None = None) -> Response:
         """切换界面语言: 写 Cookie 后回跳(优先 next, 其次 Referer 的同源路径)."""
         lang = I18N.language_of(code)
-        target = _first(params, "next")
-        if not target.startswith("/"):
+        target = _safe_next(_first(params, "next"))
+        if not target:
             referer = str((headers or {}).get("referer") or "")
             parsed = urllib.parse.urlsplit(referer) if referer else None
             if parsed is not None and parsed.path.startswith("/"):
@@ -4249,9 +4305,7 @@ class PublicSite:
     def _do_comment_like(self, arg: Any, values: Mapping[str, Any],
                          state: auth.AuthState, cookies: list[str]) -> Response:
         """POST /comment/<id>/like: 点赞/取消点赞(登录用户, 不能给自己点赞)."""
-        target = text_field(values, "next").strip() or "/"
-        if not target.startswith("/"):
-            target = "/"
+        target = _safe_next(text_field(values, "next")) or "/"
         if not state.logged_in or state.session is None:
             return Response.redirect("/login", status=303)
         if self.db_path is None:
@@ -4283,7 +4337,7 @@ class PublicSite:
         try:
             album = store.get_album(key)
             if album is None:
-                return self._html(self.error_page(
+                return self._html(T.error_page(
                     self.context(state), status=404,
                     message=f"没有这张专辑: {key}"), status=404, cookies=cookies)
             for table in ("album_artists", "album_circles", "album_events",
@@ -4518,7 +4572,7 @@ class PublicSite:
         store = _Store(self.db_path)
         try:
             if store.get_album(key) is None:
-                return self._html(self.error_page(
+                return self._html(T.error_page(
                     self.context(state), status=404,
                     message=f"没有这张专辑: {key}"), status=404, cookies=cookies)
             if store.get_album(target) is None:
@@ -5807,150 +5861,6 @@ class PublicSite:
             favorite=is_favorite,
         )
 
-    def _save_new_photos(self, key: str, values: Mapping[str, Any]) -> int:
-        """新建专辑时带的「其他照片」-> 落盘 + 写进 payload.
-
-        新建页还没有 key, 没法走编辑页那套异步 ``POST /album/<key>/photo``,
-        所以前端把图缩成 data URL 放进隐藏域 ``photos_data``(JSON 数组,
-        每项 ``{data, note}``), 等专辑建好由这里补写。返回值 = 成功张数。
-        """
-        import base64 as _b64
-        import json as _json
-        import uuid as _uuid
-
-        from .photos import MAX_PHOTO_BYTES, add_photo, photo_dir
-
-        key = str(key or "").strip()
-        if not key or self.db_path is None:
-            return 0
-        raw = str(raw_field(values, "photos_data") or "").strip()
-        if not raw.startswith("["):
-            return 0
-        try:
-            items = _json.loads(raw)
-        except ValueError:
-            return 0
-        if not isinstance(items, list) or not items:
-            return 0
-        covers = getattr(self.data, "covers_dir", None)
-        if not covers:
-            return 0
-        folder = photo_dir(covers, key)
-        try:
-            folder.mkdir(parents=True, exist_ok=True)
-        except OSError:
-            return 0
-        from dddb.db import Store as _Store
-        store = _Store(self.db_path)
-        saved = 0
-        try:
-            row = store.query_one("SELECT payload FROM albums WHERE key = ?", (key,))
-            if row is None:
-                return 0
-            payload = str(row["payload"] or "{}")
-            for item in items[:MAX_NEW_PHOTOS]:
-                if not isinstance(item, Mapping):
-                    continue
-                match = re.match(
-                    r"data:image/(png|jpe?g|webp);base64,(.+)",
-                    str(item.get("data") or ""), re.I | re.S)
-                if match is None:
-                    continue
-                ext = {"png": ".png", "jpg": ".jpg", "jpeg": ".jpg",
-                       "webp": ".webp"}[match.group(1).lower()]
-                try:
-                    blob = _b64.b64decode(match.group(2), validate=False)
-                except Exception:             # noqa: BLE001
-                    continue
-                if not blob or len(blob) > MAX_PHOTO_BYTES:
-                    continue
-                name = _uuid.uuid4().hex[:16] + ext
-                try:
-                    (folder / name).write_bytes(blob)
-                except OSError:
-                    continue
-                url = "/photo/{}/{}".format(T.quote_segment(key), name)
-                payload, ok = add_photo(payload, url=url, path=str(folder / name),
-                                        note=str(item.get("note") or "")[:200])
-                if not ok:
-                    try:
-                        (folder / name).unlink()
-                    except OSError:
-                        pass
-                    continue
-                saved += 1
-            if saved:
-                store.execute(
-                    "UPDATE albums SET payload = ? WHERE key = ?",
-                    (json.dumps(_json.loads(payload) if isinstance(payload, str)
-                                else payload, ensure_ascii=False), key))
-        finally:
-            store.close()
-        return saved
-
-    @staticmethod
-    def _split_names(raw: str) -> list[str]:
-        """多值拆分: **以换行为主**(名字里可能含"、"), 旧数据兼容"、"。"""
-        import re as _re
-        text = str(raw or "")
-        parts = text.splitlines() if "\n" in text else _re.split(r"[、,，;；/|／]+", text)
-        out: list[str] = []
-        for part in parts:
-            value = part.strip()
-            if value and value not in out:
-                out.append(value)
-        return out
-
-    @staticmethod
-    def _parse_credits(raw: str) -> list[dict[str, object]]:
-        out: list[dict[str, object]] = []
-        for line in str(raw or "").splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            role, sep, names = line.partition(":")
-            if not sep:
-                role, sep, names = line.partition("：")
-            out.append({"role": role.strip() or "制作",
-                        "name": "、".join(PublicSite._split_names(names))})
-        return out
-
-    @staticmethod
-    def _parse_urls(raw: str) -> dict[str, str]:
-        out: dict[str, str] = {}
-        for index, line in enumerate(str(raw or "").splitlines(), 1):
-            line = line.strip()
-            if not line:
-                continue
-            key, sep, url = line.partition(":")
-            if not sep:
-                key, sep, url = line.partition("：")
-            url = url.strip()
-            if url:
-                out[(key.strip() or f"链接 {index}")] = url
-        return out
-
-    @staticmethod
-    def _parse_tracks(raw: str) -> list[dict[str, object]]:
-        import re as _re
-        tracks: list[dict[str, object]] = []
-        for line in str(raw or "").splitlines():
-            text = line.strip()
-            if not text:
-                continue
-            duration = ""
-            match = _re.search(r"(\d{1,2}:\d{2}(?::\d{2})?)\s*$", text)
-            if match:
-                duration = match.group(1)
-                text = text[: match.start()].strip()
-            title, sep, artists = text.partition(" - ")
-            if not sep:
-                title, sep, artists = text.partition(" / ")
-            tracks.append({"title": title.strip() or text,
-                           "artists": PublicSite._split_names(artists),
-                           "duration": duration})
-        return tracks
-
     def _make_album_key(self, title: str, circle: str, date: str) -> str:
         """专辑 key 生成(统一走 Store, 避免多处实现分叉)."""
         from dddb.db import Store as _Store
@@ -6103,9 +6013,10 @@ class PublicSite:
                 saved += 1
             if saved:
                 store.execute(
-                    "UPDATE albums SET payload = ? WHERE key = ?",
+                    "UPDATE albums SET payload = ?, updated_at = ? WHERE key = ?",
                     (json.dumps(_json.loads(payload) if isinstance(payload, str)
-                                else payload, ensure_ascii=False), key))
+                                else payload, ensure_ascii=False),
+                     time.time(), key))
         finally:
             store.close()
         return saved
@@ -6176,12 +6087,11 @@ class PublicSite:
             title, _, artists = text.partition(" - ")
             if not artists:
                 title, _, artists = text.partition(" / ")
-            tracks.append({"title": title.strip() or text, "artists": PublicSite._split_names(artists),
+            tracks.append({"title": title.strip() or text,
+                           "artists": PublicSite._split_names(artists),
                            "duration": duration})
         return tracks
 
-    @staticmethod
-    @staticmethod
     @staticmethod
     def _values_from_multipart(headers: Mapping[str, Any] | None,
                                body: bytes) -> dict[str, Any]:
@@ -6224,7 +6134,7 @@ class PublicSite:
             if not name_match:
                 continue
             name = name_match.group(1).decode("utf-8", "replace")
-            data = payload.rstrip(b"\r\n-")
+            data = _strip_part_tail(payload)
             filename_match = re.search(rb'filename="([^"]*)"', head)
             if filename_match or b"filename=" in head:
                 filename = (filename_match.group(1).decode("utf-8", "replace")
@@ -6425,7 +6335,16 @@ class PublicSite:
                     "discs": dict(patch.get("discs") or {}),
                     "source_ids": {},
                 }
-                store.upsert_album(Album.from_dict(payload))
+                # **必须**接住返回值: ``upsert_album`` 命中相似专辑时会把
+                # album.key 改写成已有条目的 key 并走 merge —— 新 key 根本没建,
+                # 用户刚填的东西被并进老条目, 以前却照样报「已创建」并跳到
+                # ``/album/<新 key>?created=1``(404)。这里改成如实告知并跳到
+                # **实际落库的那一条**。
+                _album_obj = Album.from_dict(payload)
+                _upsert_status = store.upsert_album(_album_obj)
+                if _album_obj.key and _album_obj.key != key:
+                    logger.info("新建专辑 %s 被并入已有条目 %s", key, _album_obj.key)
+                    key = _album_obj.key
                 store.link_album_entities(
                     key, circle=payload["circle"], artists=payload["artists"],
                     event=payload["event"], tags=payload["tags"])
@@ -6479,8 +6398,11 @@ class PublicSite:
                 # 活动状态是新的 ``state`` 字段。
                 _new_activity = self._activity_from_values(values)
                 _new_state = text_field(values, "state").strip()
-                store.upsert_circle(Circle.from_dict({
-                    "name": name,
+                # **不能**直接 upsert_circle —— 它是整条替换, 而「新建」时
+                # 名字撞上已有社团(中文/日文写法接近时很常见)会把那条社团的
+                # 徽标/简介/成员/外链全部清空, 还返回成功。
+                # 已存在就走局部更新, 只写表单真带了的字段。
+                _circle_patch = {
                     "activity_type": (_new_activity if _new_activity is not None
                                       else field("activity_type")),
                     "state": _new_state,
@@ -6492,7 +6414,11 @@ class PublicSite:
                          for label, url in self._pair_rows(values, "url_key", "url_value")}
                         or self._parse_urls(field("urls"))),
                     "staff": staff,
-                }))
+                }
+                _ok, _msg = store.update_circle_fields(name, _circle_patch, create=True)
+                if not _ok:
+                    return self._html(self.forbidden(state, _msg), status=400,
+                                      cookies=cookies)
                 created_name = name
                 target = "/circle/" + T.quote_segment(name)
             elif kind == "artist":
@@ -6844,8 +6770,14 @@ class PublicSite:
                            for label, url in
                            self._parse_urls(text_field(values, "links")).items()])
                 ok, message = store.upsert_artist(name, {
-                    "name_en": text_field(values, "name_en").strip(),
-                    "name_ja": text_field(values, "name_ja").strip(),
+                    # 用户 m20554: 「艺名(英)」「艺名(日)」两个输入框已从表单
+                    # 删掉, 但 upsert_artist 是**整条替换** —— 无条件写
+                    # text_field(...) 会取到空串, 每保存一次就把老值抹掉。
+                    # 和 aliases / occupations_text 一样, 只有表单真带了才写。
+                    **({"name_en": text_field(values, "name_en").strip()}
+                       if "name_en" in values else {}),
+                    **({"name_ja": text_field(values, "name_ja").strip()}
+                       if "name_ja" in values else {}),
                     "real_name": text_field(values, "real_name").strip(),
                     "real_name_en": text_field(values, "real_name_en").strip(),
                     # 用户 m21735: 这两个输入框已从表单里删掉 —— 只有表单真的
@@ -6873,9 +6805,10 @@ class PublicSite:
                         text_field(values, "relations")))}
                        if "relations" in values else {}),
                     # 用户 m20229: 头像改成上传 —— 没传新图就保留原来的
-                    "avatar": _new_avatar or str(
-                        _prev_artist.get("avatar")
-                        or text_field(values, "avatar")).strip(),
+                    # 文件字段在 values 里是 {"filename","content_type","data"}
+                    # —— text_field 会取 raw[0] 抛 KeyError。上传失败(格式不支持/
+                    # 超大)时 _new_avatar 为空, 以前这里直接 500 且已填内容全丢。
+                    "avatar": _new_avatar or str(_prev_artist.get("avatar") or ""),
                     "links": _links,
                 })
                 if not ok:
@@ -6984,9 +6917,13 @@ class PublicSite:
                            else dict(_prev.get("links") or {})),
                     series=_series, vol=_vol, vol_label=_vol_label)
             elif kind == "tag":
-                ok, message = store.save_tag(
-                    name, kind=text_field(values, "kind").strip(),
-                    note=text_field(values, "note").strip())
+                # save_tag 是 ON CONFLICT DO UPDATE SET note=excluded.note ——
+                # 表单里没有 note 输入框时 text_field 会取到空串, 一保存就把
+                # 备注清空。和上面 name_en 同理, 只有真带了才写。
+                _tag_kwargs = {"kind": text_field(values, "kind").strip()}
+                if "note" in values:
+                    _tag_kwargs["note"] = text_field(values, "note").strip()
+                ok, message = store.save_tag(name, **_tag_kwargs)
                 if not ok:
                     return self._html(self.forbidden(state, message), status=400,
                                       cookies=cookies)
@@ -7069,7 +7006,7 @@ class PublicSite:
         uid = self._member_uid(state)
         circle = self.data.circle_detail(name) if name else None
         if circle is None:
-            return self._html(self.error_page(self.context(state), status=404,
+            return self._html(T.error_page(self.context(state), status=404,
                                               message=f"没有这个社团: {name}"),
                               status=404, cookies=cookies)
         if self.db_path is None:
@@ -7098,7 +7035,7 @@ class PublicSite:
         uid = self._member_uid(state)
         artist = self.data.artist_detail(name) if name else None
         if artist is None:
-            return self._html(self.error_page(self.context(state), status=404,
+            return self._html(T.error_page(self.context(state), status=404,
                                               message=f"没有这位艺术家: {name}"),
                               status=404, cookies=cookies)
         if self.db_path is None:
@@ -7436,7 +7373,7 @@ class PublicSite:
         folder = base / "events"
         try:
             folder.mkdir(parents=True, exist_ok=True)
-            stem = re.sub(r"[^A-Za-z0-9._-]+", "-", str(name))[:80] or "event"
+            stem = _image_stem(name, "event")
             target = folder / "{}{}".format(stem, ext)
             target.write_bytes(blob)
         except OSError:                      # pragma: no cover
@@ -7503,7 +7440,7 @@ class PublicSite:
         folder = base / "series"
         try:
             folder.mkdir(parents=True, exist_ok=True)
-            stem = re.sub(r"[^A-Za-z0-9._-]+", "-", name)[:80] or "series"
+            stem = _image_stem(name, "series")
             target = folder / "{}-{}{}".format(stem, kind, ext)
             target.write_bytes(blob)
             return str(target)
@@ -7726,7 +7663,7 @@ class PublicSite:
                 {"path": "/stats", "lastmod": "", "changefreq": "monthly", "priority": "0.5"},
                 {"path": "/about", "lastmod": "", "changefreq": "monthly", "priority": "0.3"},
             ]
-            for key, updated in self.data.album_urls(limit=self.sitemap_max_urls):
+            for key, updated in self.data.album_urls():
                 out.append({
                     "path": "/album/" + T.quote_segment(key),
                     "lastmod": _lastmod(updated),
@@ -7829,6 +7766,10 @@ class PublicSite:
         if not filename or filename in (".", ".."):
             return self._plain_404()
         if "/" in filename or "\\" in filename or "%2f" in filename.lower():
+            return self._plain_404()
+        # Windows 盘符 (``C:evil.png``): Path(base) / "C:evil.png" 会跳到盘符根,
+        # 读到 covers 之外的文件。冒号在任何平台都不该出现在文件名里。
+        if ":" in filename or filename.startswith("~"):
             return self._plain_404()
         covers = getattr(self.data, "covers_dir", None)
         if covers:
@@ -8131,9 +8072,19 @@ class PublicSite:
 
 
 def _safe_next(value: Any) -> str:
-    """登录后的跳转目标: 只允许站内绝对路径(挡掉 ``//evil.com`` 这类开放跳转)."""
+    """登录后的跳转目标: 只允许站内绝对路径.
+
+    挡三类东西:
+
+    * ``//evil.com`` / ``\\evil.com`` —— 协议相对 URL, 浏览器会跳出去;
+    * 含 ``\\r`` ``\\n`` 等控制字符 —— 会注入 ``Location`` 响应头
+      (``BaseHTTPRequestHandler.send_header`` 不清洗 CRLF), 实测能写 Cookie;
+    * 反斜杠 —— 某些浏览器把 ``/\\evil.com`` 当 ``//evil.com``。
+    """
     text = str(value or "").strip()
     if not text.startswith("/") or text.startswith("//"):
+        return ""
+    if any(ch in text for ch in "\r\n\t\\"):
         return ""
     return text
 
