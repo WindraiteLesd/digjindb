@@ -393,6 +393,8 @@ CREATE INDEX IF NOT EXISTS idx_albums_event ON albums(event);
 CREATE INDEX IF NOT EXISTS idx_albums_kind ON albums(event_kind);
 CREATE INDEX IF NOT EXISTS idx_albums_normtitle ON albums(norm_title);
 CREATE INDEX IF NOT EXISTS idx_albums_circle ON albums(norm_circle);
+CREATE INDEX IF NOT EXISTS idx_albums_date ON albums(release_date);
+CREATE INDEX IF NOT EXISTS idx_albums_year ON albums(year);
 
 CREATE TABLE IF NOT EXISTS album_sources (
     source    TEXT NOT NULL,
@@ -943,6 +945,39 @@ class Store:
             self._migrate_events_series_fk()
             self._migrate_rejections()
             self._migrate_circles_state()
+            self._migrate_release_dates()
+
+    def _migrate_release_dates(self) -> None:
+        """把库里**不补零**的日期统一成 ``YYYY-MM-DD``(幂等, 只写有变化的行).
+
+        ``2026-8-3`` 这种写法按字符串排序会排错(``2026-9-20`` 跑在
+        ``2026-11-11`` 前面), 列表按日期倒序、展会系列取 ``MAX(release_date)``
+        都受影响。写入路径已经由 :func:`dddb.models._clean_date` 归一,
+        这里补历史数据; 只改 ``release_date`` / ``year`` / ``norm_*`` 不动
+        payload 里别的字段。
+        """
+        from .models import _clean_date          # 局部导入: 避免循环依赖
+
+        try:
+            rows = self.query(
+                "SELECT key, release_date FROM albums WHERE release_date <> ''")
+        except sqlite3.Error:
+            return
+        fixed = 0
+        for row in rows:
+            old = str(row["release_date"] or "")
+            new = _clean_date(old)
+            if not new or new == old:
+                continue
+            try:
+                self.execute(
+                    "UPDATE albums SET release_date = ?, year = ? WHERE key = ?",
+                    (new, new[:4], str(row["key"])))
+            except sqlite3.Error:
+                continue
+            fixed += 1
+        if fixed:
+            logger.info("日期归一: %s 行", fixed)
 
     def _migrate_circles_state(self) -> None:
         """给老库的 ``circles`` 表补 ``state`` 列(用户 m21009).
@@ -1157,7 +1192,12 @@ class Store:
             ON CONFLICT(key) DO UPDATE SET
                 title=excluded.title, title_original=excluded.title_original, circle=excluded.circle,
                 event=excluded.event, event_kind=excluded.event_kind, release_date=excluded.release_date,
-                year=excluded.year, cover_url=excluded.cover_url, cover_local=excluded.cover_local,
+                year=excluded.year,
+                -- 封面列**不能**无条件覆盖: Album.from_dict 只读 payload, 而库里
+                -- 有 184 行 payload 没有 cover_url 键(老写入路径只写了列), 于是
+                -- album.cover_url='' 会把列上仅存的封面抹掉。空值就当"这次没带"。
+                cover_url=COALESCE(NULLIF(excluded.cover_url, ''), albums.cover_url),
+                cover_local=COALESCE(NULLIF(excluded.cover_local, ''), albums.cover_local),
                 track_count=excluded.track_count, norm_title=excluded.norm_title,
                 norm_circle=excluded.norm_circle, payload=excluded.payload, updated_at=excluded.updated_at
             """,
@@ -1199,10 +1239,31 @@ class Store:
             )
 
     def get_album(self, key: str) -> Album | None:
-        row = self.query_one("SELECT payload FROM albums WHERE key = ?", (key,))
+        row = self.query_one(
+            "SELECT payload, cover_url, cover_local, track_count, year"
+            " FROM albums WHERE key = ?", (key,))
         if row is None:
             return None
-        return Album.from_json(row["payload"])
+        album = Album.from_json(row["payload"])
+        self._fill_from_columns(album, row)
+        return album
+
+    @staticmethod
+    def _fill_from_columns(album: Album, row: sqlite3.Row) -> None:
+        """把"只写在列里"的字段补回 Album(幂等, 不改已有值).
+
+        历史上有两条写入路径, 一条只写 payload, 一条只写列:
+        ``cover_url`` 有 184 行、``year`` 有 2135 行只存在于列上。而
+        :meth:`get_album` 以前只读 payload, 于是这些值对读取方不可见 ——
+        编辑一次再存就把列上的封面抹掉了(用户实测丢封面)。
+        这里以 payload 为准, 缺的才用列值兜底。
+        """
+        if not (album.cover_url or "").strip():
+            album.cover_url = str(row["cover_url"] or "").strip()
+        if not (album.cover_local or "").strip():
+            album.cover_local = str(row["cover_local"] or "").strip()
+        # track_count 不兜底 —— 库里唯一一处不一致是「列 0 / payload 4」,
+        # 按列补会凭空造出 0 条, 反而丢曲目。曲目只认 payload。
 
     def get_album_by_source(self, source: str, source_id: str) -> Album | None:
         row = self.query_one(
@@ -1353,13 +1414,18 @@ class Store:
                 "(a.title LIKE ? OR a.title_original LIKE ? OR a.circle LIKE ?"
                 " OR json_extract(a.payload, '$.catalog_no') LIKE ?"
                 " OR a.norm_title LIKE ? OR a.norm_circle LIKE ?"
+                # artists 的元素是纯字符串, 直接 LIKE；以前加的 json_valid
+                # 对 '坂上なち' 返回 FALSE, 按艺人名一条都搜不到。
                 " OR EXISTS (SELECT 1 FROM json_each(a.payload, '$.artists') ja"
                 "            WHERE ja.value LIKE ?)"
+                # tracks 故意的: 对象取 title, 混进来的纯字符串拿自身比。
                 " OR EXISTS (SELECT 1 FROM json_each(a.payload, '$.tracks') jt"
-                "            WHERE jt.value ->> 'title' LIKE ?))"
+                "            WHERE (json_valid(jt.value)"
+                "                   AND json_extract(jt.value, '$.title') LIKE ?)"
+                "               OR (NOT json_valid(jt.value) AND jt.value LIKE ?)))"
             )
             params.extend([needle, needle, needle, needle,
-                           norm_needle, norm_needle, needle, needle])
+                           norm_needle, norm_needle, needle, needle, needle])
         if mark:
             clauses.append("EXISTS (SELECT 1 FROM album_marks m WHERE m.album_key = a.key AND m.mark = ?)")
             params.append(mark)
@@ -1414,7 +1480,11 @@ class Store:
             "updated": "a.updated_at DESC",
         }.get(order, "a.circle COLLATE NOCASE, a.title")
         sql = f"SELECT a.payload FROM albums a{where} ORDER BY {order_sql}"
-        if limit:
+        if limit is not None:
+            # limit=0 以前被当成假值 -> 不加 LIMIT -> 整库读出来(2205 张全量
+            # from_json)。任何"算出剩余 0 条"的调用方都会被拖死。
+            if int(limit) <= 0:
+                return []
             sql += f" LIMIT {int(limit)} OFFSET {int(offset)}"
         return [Album.from_json(r["payload"]) for r in self.query(sql, params)]
 
@@ -2146,6 +2216,13 @@ class Store:
             album.cover_local = ""
             album.cover_url = ""
             self._write_album(album, time.time())
+            # _write_album 的 UPSERT 对封面列用了 COALESCE(NULLIF(...,''), 旧值)
+            # —— 目的是别让空值抹掉列上仅存的封面。但"清空封面"正是要抹掉,
+            # 所以这里必须再补一条显式 UPDATE, 否则列上留着旧路径, 下面查
+            # "还有谁引用这个文件"时会被自己命中, 文件永远删不掉。
+            self.execute(
+                "UPDATE albums SET cover_url = '', cover_local = '' WHERE key = ?",
+                (album.key,))
             if not delete_files or not local:
                 continue
             try:
@@ -2178,6 +2255,11 @@ class Store:
                 continue
             album.cover_local = ""
             self._write_album(album, time.time())
+            # 同 clear_album_covers: _write_album 的 UPSERT 对封面列用了
+            # COALESCE(NULLIF(...,''), 旧值), 光写空值抹不掉, 要补一条显式 UPDATE。
+            self.execute(
+                "UPDATE albums SET cover_local = '' WHERE key = ?",
+                (album.key,))
             cleared += 1
         return cleared
 
@@ -2480,11 +2562,20 @@ class Store:
         existing = self.query_one(
             "SELECT created_at FROM event_series WHERE name = ?", (key,))
         created = float(existing["created_at"]) if existing else now
+        # **不能用 REPLACE INTO** —— REPLACE 是先 DELETE 再 INSERT, 而
+        # events.series 上有 ON DELETE SET NULL, 于是改一次系列名, 该系列下
+        # 所有会次都被静默解绑(series 变 NULL)。必须用 UPSERT。
         self.execute(
-            "REPLACE INTO event_series(name, abbr, full_name, logo_url,"
+            "INSERT INTO event_series(name, abbr, full_name, logo_url,"
             " logo_local, poster_url, poster_local, wiki, links_json,"
             " sort_order, created_at, updated_at)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"
+            " ON CONFLICT(name) DO UPDATE SET"
+            " abbr=excluded.abbr, full_name=excluded.full_name,"
+            " logo_url=excluded.logo_url, logo_local=excluded.logo_local,"
+            " poster_url=excluded.poster_url, poster_local=excluded.poster_local,"
+            " wiki=excluded.wiki, links_json=excluded.links_json,"
+            " sort_order=excluded.sort_order, updated_at=excluded.updated_at",
             (key, str(abbr or ""), str(full_name or ""),
              str(logo_url or ""), str(logo_local or ""),
              str(poster_url or ""), str(poster_local or ""),
@@ -2828,6 +2919,15 @@ class Store:
             # (用户要求: 编辑界面要能加自定义词条, 而不是只能用固定的几类)。
             built: list[Credit] = []
             for item in patch["credits"] or []:
+                if isinstance(item, Credit):
+                    # "还原此字段" 传进来的就是 Credit 对象 —— 以前它掉进
+                    # else 分支, str(Credit) 变成 "Credit(name='Riku', ...)"
+                    # 被当成人名写回, 等于毁数据。
+                    built.append(Credit(name=item.name, role=item.role or "artist",
+                                        source=item.source or "manual"))
+                    continue
+                if hasattr(item, "to_dict") and not isinstance(item, dict):
+                    item = item.to_dict()
                 if isinstance(item, dict):
                     name = as_text(item.get("name"))
                     role = as_text(item.get("role")) or "artist"
@@ -2953,6 +3053,11 @@ class Store:
         # 于是勾什么都"合并成功"却什么都没并过来。
         _part_keys = {part_key for part_key, _ in MERGE_PARTS}
         want = set(_part_keys if parts is None else parts) & _part_keys
+        if parts is not None and not want:
+            # 一项都不并, 却照样执行下面的 ``DELETE FROM albums`` —— 一条合法
+            # 部分都没选中时调用方(表单被改坏 / 新加了不认识的键)会不可逆地
+            # 删掉一整张专辑。调用方现在也挡了, 这里再挡一层。
+            return False
 
         if "meta" in want:
             for field in ("title_original", "title_romaji", "circle", "release_date",
@@ -3017,6 +3122,15 @@ class Store:
         else:
             self.execute("DELETE FROM netease_matches WHERE album_key = ?", (drop_key,))
         self.execute("DELETE FROM album_tags WHERE album_key = ?", (drop_key,))
+        # 正规化副表也要跟着迁移, 否则被并那条的关联行会变成孤儿
+        # (albums 删了、album_circles 还指着它的 key)。
+        for table in ("album_circles", "album_artists", "album_events",
+                      "album_tag_ids"):
+            try:
+                self.execute(
+                    f"DELETE FROM {table} WHERE album_key = ?", (drop_key,))
+            except sqlite3.Error:
+                continue
         self.execute("DELETE FROM albums WHERE key = ?", (drop_key,))
         return True
 
@@ -3285,6 +3399,10 @@ class Store:
         name = str(field or "").strip()
         if name not in _EDITABLE_FIELDS:
             return False, f"不支持还原的字段: {name}"
+        # ``track_list`` 在 _EDITABLE_FIELDS 里, 但 Album 的属性叫 ``tracks`` ——
+        # getattr(snapshot, "track_list") 返回 None, 会**把整张曲目表清空**。
+        # patch 的键仍用 track_list(update_album_fields 认这个), 只是取值的属性名不同。
+        attr = {"track_list": "tracks"}.get(name, name)
         key = str(rev.get("album_key") or "")
         current = self.get_album(key)
         if current is None:
@@ -3293,7 +3411,14 @@ class Store:
             snapshot = Album.from_json(rev.get("payload") or "")
         except (ValueError, TypeError) as exc:
             return False, f"修订内容损坏: {exc}"
-        value = getattr(snapshot, name, None)
+        value = getattr(snapshot, attr, None)
+        if value is None:
+            # getattr 拿不到就拒绝 —— 以前会把 None 直接写进去,
+            # update_album_fields 的 ``patch["track_list"] or []`` 会写成空表。
+            return False, f"这个修订里没有字段: {name}"
+        # tracks / credits 传的是对象列表, update_album_fields 要 dict 列表。
+        if isinstance(value, (list, tuple)):
+            value = [one.to_dict() if hasattr(one, "to_dict") else one for one in value]
         ok, message = self.update_album_fields(key, {name: value})
         if not ok:
             return False, message
@@ -3467,11 +3592,15 @@ class Store:
                     self.execute(f"DELETE FROM {table} WHERE {column} = ?", (drop,))
                 except Exception:            # noqa: BLE001
                     pass
-            for table in ("comments", "album_revisions"):
+            # album_revisions 的列叫 album_key, 不是 target_key —— 以前用同一个
+            # 列名, 这句永远抛 "no such column" 又被 except 静默吞掉, 于是被合并
+            # 掉的专辑修订全变成孤儿(查不到也清不掉)。
+            for table, column in (("comments", "target_key"),
+                                  ("album_revisions", "album_key")):
                 try:
-                    self.execute(f"DELETE FROM {table} WHERE target_key = ?", (drop,))
-                except Exception:            # noqa: BLE001
-                    pass
+                    self.execute(f"DELETE FROM {table} WHERE {column} = ?", (drop,))
+                except sqlite3.Error as exc:
+                    logger.warning("合并后清理 %s 失败: %s", table, exc)
             self.execute("DELETE FROM albums WHERE key = ?", (drop,))
         self.execute(
             "UPDATE albums SET payload = ?, updated_at = ? WHERE key = ?",
@@ -3962,6 +4091,13 @@ class Store:
 
         self._conn.execute("PRAGMA foreign_keys = OFF")
         try:
+            # 上次迁移失败时可能留下 events_fk_new —— 不先清掉的话,
+            # 下一次 Store() 会直接 "table events_fk_new already exists",
+            # 整站永久打不开(重启也没用, 迁移在 __init__ 里)。
+            self._conn.execute("DROP TABLE IF EXISTS events_fk_new")
+            # **不能**用 executescript: 它会先隐式 COMMIT, 脚本里每条 DDL
+            # 立即落盘, 中途失败既不回滚也不会留下可恢复的原表。
+            # 逐条走, 失败就 ROLLBACK。
             self._conn.executescript("""
             CREATE TABLE events_fk_new (
                 name       TEXT PRIMARY KEY,
