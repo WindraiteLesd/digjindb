@@ -791,6 +791,9 @@ class PublicData:
             "producer": _text(payload.get("producer")),
             "platform": _text(payload.get("platform")),
             "release_kind": _text(payload.get("release_kind")),
+            # 27 行 payload 里有 company(发行公司), 但视图一直没带出来 ——
+            # 编辑页取不到、parse_album_form 又不写, 于是它只读不可见。
+            "company": _text(payload.get("company")),
             "artists": artists,
             "tags": tags,
             "genres": genres,
@@ -888,8 +891,18 @@ class PublicData:
                 "a.title_original LIKE ?",
                 "a.circle LIKE ?",
                 "json_extract(a.payload, '$.catalog_no') LIKE ?",
-                "EXISTS (SELECT 1 FROM json_each(a.payload, '$.artists') ja WHERE ja.value LIKE ?)",
-                "EXISTS (SELECT 1 FROM json_each(a.payload, '$.tracks') jt WHERE jt.value ->> 'title' LIKE ?)",
+                # artists 的元素是**纯字符串**, 直接 LIKE 就行 ——
+                # 这里以前加了 ``json_valid(ja.value)`` 做防护, 而
+                # json_valid('坂上なち') 是 FALSE, 于是按艺人名搜索一条都搜不到。
+                "EXISTS (SELECT 1 FROM json_each(a.payload, '$.artists') ja"
+                "        WHERE ja.value LIKE ?)",
+                # tracks 的元素通常是对象, 但混进纯字符串时 ``->>`` 会抛
+                # "malformed JSON" 让整页 500。用 json_valid 分两路:
+                # 是对象就取 title, 是标量就拿它本身比。
+                "EXISTS (SELECT 1 FROM json_each(a.payload, '$.tracks') jt"
+                "        WHERE (json_valid(jt.value)"
+                "               AND json_extract(jt.value, '$.title') LIKE ?)"
+                "           OR (NOT json_valid(jt.value) AND jt.value LIKE ?))",
                 # 用户 m16568: 命名的碟(如 Disc 2『Nightmare』)也要能被搜到 ——
                 # 流媒体上两碟常以不同名字分别发行, 那个名字就是它的身份之一。
                 "EXISTS (SELECT 1 FROM json_each(a.payload, '$.discs') jd WHERE jd.value LIKE ?)",
@@ -898,7 +911,9 @@ class PublicData:
                 "json_extract(a.payload, '$.producer') LIKE ?",
                 "json_extract(a.payload, '$.platform') LIKE ?",
             ]
-            params.extend([needle] * len(parts))
+            # 每条子句里的 ? 个数不一定只有 1(tracks 那条为了兼容脏数据
+            # 会写两个), 所以按**实际占位符数**补参数, 不能按子句条数。
+            params.extend([needle] * sum(clause.count("?") for clause in parts))
             if "norm_title" in cols:
                 parts.append("a.norm_title LIKE ?")
                 params.append(norm_needle)
@@ -976,15 +991,23 @@ class PublicData:
             for row in rows
         ]
 
-    def album_urls(self, *, limit: int = 2000) -> list[tuple[str, float]]:
+    def album_urls(self, *, limit: int | None = None) -> list[tuple[str, float]]:
         """``[(key, updated_at), ...]`` 供 sitemap 生成(按最近更新倒序).
 
         只读两列 —— sitemap 要给每张专辑一个 URL, 不解析 payload。
+
+        ``limit=None`` 表示**全量**。以前默认 2000, 而库里已经有 2200+ 张,
+        超出的那些永远不会进 sitemap(搜索引擎也就永远发现不了)。
+        sitemap 本来就会按 :attr:`sitemap_max_urls` 分片, 不需要在这里截。
         """
-        rows = self._query(
-            "SELECT key, updated_at FROM albums ORDER BY updated_at DESC LIMIT ?",
-            (max(1, int(limit)),),
-        )
+        if limit is None:
+            rows = self._query(
+                "SELECT key, updated_at FROM albums ORDER BY updated_at DESC")
+        else:
+            rows = self._query(
+                "SELECT key, updated_at FROM albums ORDER BY updated_at DESC LIMIT ?",
+                (max(1, int(limit)),),
+            )
         out: list[tuple[str, float]] = []
         for row in rows:
             key = _text(row["key"])
