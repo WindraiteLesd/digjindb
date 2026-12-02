@@ -26,6 +26,59 @@ def _clean_str(value: Any) -> str:
     return textutil.clean_whitespace(str(value))
 
 
+#: 日期里的年/月/日, 允许不补零(``2026-8-3``)、允许只到月(``2026-08``)。
+_DATE_RE = re.compile(r"^\s*(\d{4})(?:[-/.](\d{1,2}))?(?:[-/.](\d{1,2}))?\s*$")
+
+
+def _as_int(value: Any, default: int = 0) -> int:
+    """宽松取整数: ``"1a"`` / ``"2.5"`` / ``None`` 都不抛异常.
+
+    ``Track.from_dict`` 以前是 ``int(data.get("index") or 1)``: 库里一旦有一条
+    脏数据(采集端把曲号写成 ``"1a"``), ``get_album()`` 就抛 ValueError ->
+    详情页 / 编辑页全 500, 而编辑页正是修它的地方 —— 死锁。
+    """
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value)
+    text = str(value or "").strip()
+    if not text:
+        return default
+    match = re.match(r"[-+]?\d+", text)
+    if match is None:
+        try:
+            return int(float(text))
+        except (TypeError, ValueError):
+            return default
+    return int(match.group(0))
+
+
+def _clean_date(value: Any) -> str:
+    """日期规范化成 ``YYYY-MM-DD`` / ``YYYY-MM`` / ``YYYY``.
+
+    以前这里是 ``_clean_str`` —— 原样保留 ``2026-8-3`` 这种**不补零**写法,
+    于是 SQL 里按字符串排序就出错: ``2026-9-20`` 排在 ``2026-11-11`` 前面
+    (字符 ``'9'`` > ``'1'``)。线上库实测有 3 条这样的数据, 列表按日期
+    倒序时它们会跑到错的位置, 展会系列取 ``MAX(release_date)`` 也会取错。
+
+    解析不出来就原样返回(保守, 不丢用户填的东西)。
+    """
+    text = _clean_str(value)
+    if not text:
+        return ""
+    match = _DATE_RE.match(text)
+    if match is None:
+        return text
+    year, month, day = match.group(1), match.group(2), match.group(3)
+    if month is None:
+        return year
+    if day is None:
+        return f"{year}-{int(month):02d}"
+    return f"{year}-{int(month):02d}-{int(day):02d}"
+
+
 def _clean_multiline(value: Any) -> str:
     """多行文本(简介)规范化: **保留换行**, 只压掉行内重复空白.
 
@@ -100,8 +153,9 @@ class Track:
     def from_dict(cls, data: Mapping[str, Any]) -> "Track":
         return cls(
             title=_clean_str(data.get("title")),
-            index=int(data.get("index") or 1),
-            disc=int(data.get("disc") or 1),
+            # 用宽松转换: 库里一条脏数据("1a") 不该让详情页/编辑页整页 500
+            index=_as_int(data.get("index"), 1) or 1,
+            disc=_as_int(data.get("disc"), 1) or 1,
             artists=list(data.get("artists") or []),
             duration=data.get("duration"),
             source=_clean_str(data.get("source")),
@@ -708,7 +762,7 @@ class Album:
             if number > 0 and name:
                 cleaned_discs[str(number)] = name
         self.discs = cleaned_discs
-        self.release_date = _clean_str(self.release_date)
+        self.release_date = _clean_date(self.release_date)
         self.cover_url = _clean_str(self.cover_url)
         self.cover_local = _clean_str(self.cover_local)
         self.cover_v = _clean_str(self.cover_v)
